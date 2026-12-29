@@ -1,4 +1,9 @@
-import { PAGE_W, PAGE_H, PENS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, scribbled, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, parseBackup, onBeat } from './core.js';
+import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
+import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
+import { lasso } from './lasso.js';
+import { openPages, thumb } from './pages.js';
+import { readPdf, writePdf } from './pdfio.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
 import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, freeze, thaw } from './effects.js';
@@ -6,14 +11,13 @@ import { openSquad } from './squad.js';
 
 const $ = id => document.getElementById(id);
 const fmt = n => Math.round(n).toLocaleString('ja-JP');
-const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, stay) { // stay = 次の知らせまで出しておく
   $('toast').textContent = msg;
   $('toast').classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3500);
+  if (!stay) toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3500);
 }
 
 // ---------- 押した反応 ----------
@@ -29,32 +33,6 @@ addEventListener('pointerdown', e => {
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { pressTimer = setTimeout(release, 100); });
 
 // ---------- 保存 ----------
-const openDb = () => new Promise((ok, ng) => {
-  const r = indexedDB.open('token-note', 1);
-  r.onupgradeneeded = () => {
-    r.result.createObjectStore('books', { keyPath: 'id' });
-    r.result.createObjectStore('pages', { keyPath: 'id' });
-  };
-  r.onsuccess = () => ok(r.result);
-  r.onerror = () => ng(r.error);
-});
-let db;
-async function tx(mode, fn) {
-  const run = () => new Promise((ok, ng) => {
-    const t = db.transaction(['books', 'pages'], mode);
-    const r = fn(t.objectStore('books'), t.objectStore('pages'));
-    t.oncomplete = () => ok(r?.result);
-    t.onerror = t.onabort = () => ng(t.error);
-  });
-  try {
-    db ??= await openDb();
-    return await run();
-  } catch { // iPadOSは復帰時にDB接続を切ることがあるので、一度だけ開き直す
-    db = await openDb();
-    return run();
-  }
-}
-
 let usage = newUsage();
 try { usage = { ...usage, ...JSON.parse(localStorage.usage) }; } catch {}
 const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); } catch { toast('使用量を保存できませんでした'); } };
@@ -82,7 +60,7 @@ async function flush() {
     return false;
   }
 }
-const leave = () => { finish(); saveUsage(); try { localStorage.combo = JSON.stringify({ run, board: freeze() }); } catch {} fx.saveSquad(); flush(); };
+const leave = () => { finish(lassoing()); saveUsage(); try { localStorage.combo = JSON.stringify({ run, board: freeze() }); } catch {} fx.saveSquad(); flush(); };
 document.addEventListener('visibilitychange', () => document.hidden && leave());
 addEventListener('pagehide', leave);
 
@@ -101,73 +79,9 @@ let baseStale = true;
 let W = 0, H = 0, dpr = 1, rect;
 const view = { s: 1, x: 0, y: 0 };
 
-function paper(c) {
-  c.fillStyle = '#fff';
-  c.fillRect(0, 0, PAGE_W, PAGE_H);
-  c.fillStyle = '#d9dee6';
-  const cell = PAGE_W / 42; // 5mm方眼
-  for (let x = cell; x < PAGE_W - 1; x += cell) c.fillRect(x - 0.4, 0, 0.8, PAGE_H);
-  for (let y = cell; y < PAGE_H; y += cell) c.fillRect(0, y - 0.4, PAGE_W, 0.8);
-}
-
-// 点from〜toの区間を、中点をつなぐ曲線で描く
-function drawStroke(c, { pen, color, pts }, from = 0, to = pts.length / 3 - 1) {
-  const last = pts.length / 3 - 1;
-  c.strokeStyle = c.fillStyle = color;
-  c.lineCap = c.lineJoin = 'round';
-  if (last === 0) {
-    c.beginPath();
-    c.arc(pts[0], pts[1], widthOf(pen, pts[2]) / 2, 0, 7);
-    c.fill();
-    return;
-  }
-  let w = 0;
-  const use = (nw, x, y) => { // 太さが変わるところでだけ線を切る
-    if (nw === w) return;
-    if (w) c.stroke();
-    c.beginPath();
-    c.lineWidth = w = nw;
-    c.moveTo(x, y);
-  };
-  for (let i = from; i <= to; i++) {
-    const k = i * 3, a = i ? k - 3 : k, b = i < last ? k + 3 : k;
-    const x = pts[k], y = pts[k + 1];
-    const x0 = (pts[a] + x) / 2, y0 = (pts[a + 1] + y) / 2, x1 = (pts[b] + x) / 2, y1 = (pts[b + 1] + y) / 2;
-    const p0 = (pts[a + 2] + pts[k + 2]) / 2, p1 = (pts[b + 2] + pts[k + 2]) / 2;
-    const steps = Math.ceil(Math.abs(widthOf(pen, p1) - widthOf(pen, p0)) / 0.25);
-    if (steps < 2) {
-      use(widthOf(pen, p1), x0, y0);
-      c.quadraticCurveTo(x, y, x1, y1);
-      continue;
-    }
-    let px = x0, py = y0;
-    for (let j = 1; j <= steps; j++) { // 太さを少しずつ変えて段差をなくす
-      const t = j / steps, u = 1 - t;
-      use(widthOf(pen, p0 + (p1 - p0) * t), px, py);
-      px = u * u * x0 + 2 * u * t * x + t * t * x1;
-      py = u * u * y0 + 2 * u * t * y + t * t * y1;
-      c.lineTo(px, py);
-    }
-  }
-  if (w) c.stroke();
-}
-
-const boxes = new WeakMap(); // 線は書き換えないので、囲む四角は一度だけ計算する
-function box(s) {
-  let b = boxes.get(s);
-  if (!b) {
-    b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < s.pts.length; i += 3) {
-      b[0] = Math.min(b[0], s.pts[i]); b[1] = Math.min(b[1], s.pts[i + 1]);
-      b[2] = Math.max(b[2], s.pts[i]); b[3] = Math.max(b[3], s.pts[i + 1]);
-    }
-    const pad = widthOf(s.pen, 1) / 2 + 1;
-    b = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
-    boxes.set(s, b);
-  }
-  return b;
-}
 const touching = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+let pics = new Map(); // 開いているページの写真とPDFの絵
+let hidden = null;    // 投げ縄で動かしている間、紙から外して見せる線
 
 const screen = () => ({ s: dpr * view.s, x: dpr * view.x, y: dpr * view.y });
 const place = (c, m) => c.setTransform(m.s, 0, 0, m.s, m.x, m.y);
@@ -177,7 +91,7 @@ function redraw(c, m, areas) {
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.beginPath();
-  const cut = areas.map(b => { // 画素の境目にそろえ、つなぎ目を残さない
+  const cells = areas.map(b => { // 画素の境目にそろえ、つなぎ目を残さない
     const x = Math.floor(b[0] * m.s + m.x), y = Math.floor(b[1] * m.s + m.y), r = Math.ceil(b[2] * m.s + m.x), d = Math.ceil(b[3] * m.s + m.y);
     c.rect(x, y, r - x, d - y);
     return [(x - m.x) / m.s, (y - m.y) / m.s, (r - m.x) / m.s, (d - m.y) / m.s];
@@ -185,20 +99,46 @@ function redraw(c, m, areas) {
   c.clip();
   c.clearRect(0, 0, c.canvas.width, c.canvas.height);
   place(c, m);
-  for (const s of page.strokes) if (cut.some(b => touching(box(s), b))) drawStroke(c, s);
+  for (const s of page.strokes) if (!isUnder(s) && !hidden?.has(s) && cells.some(b => touching(box(s), b))) drawStroke(c, s);
   c.restore();
 }
 function patch(areas) {
   redraw(ictx, screen(), areas);
   if (!baseStale) redraw(bctx, { s: BASE, x: 0, y: 0 }, areas);
-  fx.marks(page.strokes);
 }
+function drawSheet() { // 紙と、線の下に敷くもの
+  pctx.setTransform(1, 0, 0, 1, 0, 0);
+  pctx.fillStyle = '#dfe3ea';
+  pctx.fillRect(0, 0, sheet.width, sheet.height);
+  place(pctx, screen());
+  under(pctx, page, pics, hidden);
+}
+// 演出に、紙の様子を伝える。印刷された字や蛍光ペンがあれば、演出はそれを隠さず重ねる（#stage.print）
+const tiny = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+tiny.canvas.width = fx.GW; tiny.canvas.height = fx.GH;
+function backdrop() {
+  const shots = page.strokes.filter(s => s.pen === 'photo'), any = !!page.bg || page.strokes.some(isUnder);
+  let cells = null;
+  if (page.bg || shots.length) { // 縮めた絵の、暗いマス = 字のある所
+    tiny.setTransform(fx.GW / PAGE_W, 0, 0, fx.GH / PAGE_H, 0, 0);
+    under(tiny, { bg: page.bg, paper: 'plain', strokes: shots }, pics);
+    const d = tiny.getImageData(0, 0, fx.GW, fx.GH).data;
+    cells = new Uint8Array(fx.GW * fx.GH);
+    for (let i = 0; i < cells.length; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 700) cells[i] = 255;
+  }
+  stage.classList.toggle('print', any);
+  fx.backdrop(cells, !any && (page.paper ?? 'grid') === 'grid');
+}
+const marks = () => fx.marks(page.strokes.filter(s => s.pen !== 'photo'));
 // 線の一覧を差し替え、増えた線と消えた線の周りだけ描き直す。ページ全体を描き直すと、線の多いページで固まる
 function swap(next, extra = []) {
   const a = new Set(page.strokes), b = new Set(next);
   const diff = [...page.strokes.filter(s => !b.has(s)), ...next.filter(s => !a.has(s)), ...extra];
   page.strokes = next;
-  if (diff.length) patch(diff.map(box));
+  if (!diff.length) return;
+  patch(diff.map(box));
+  if (diff.some(isUnder)) { drawSheet(); backdrop(); }
+  marks();
 }
 
 function render(moving = false) {
@@ -209,12 +149,9 @@ function render(moving = false) {
   }
   const m = screen();
   fx.look(view);
-  pctx.setTransform(1, 0, 0, 1, 0, 0);
-  pctx.fillStyle = '#dfe3ea';
-  pctx.fillRect(0, 0, sheet.width, sheet.height);
-  place(pctx, m);
-  paper(pctx);
+  drawSheet();
   place(tctx, m);
+  band.place();
   if (moving) {
     ictx.setTransform(1, 0, 0, 1, 0, 0);
     ictx.clearRect(0, 0, ink.width, ink.height);
@@ -258,8 +195,15 @@ function resized() {
 new ResizeObserver(resized).observe(stage);
 
 // ---------- 道具 ----------
-const COLORS = { 黒: '#15181f', 青: '#1f4fd8', 赤: '#d3302a', 緑: '#13804f' };
-let pen = 'ball', color = COLORS.黒, erasing = false;
+const INKS = { 黒: '#15181f', 青: '#1f4fd8', 赤: '#d3302a', 緑: '#13804f', 紫: '#7a35c9', 橙: '#c4590a', 桃: '#d0257f', 灰: '#69728a' };
+const PALETTE = { marker: { 黄: '#fff27a', 緑: '#b9f3a4', 桃: '#ffbcd8', 水: '#aee6ff' }, tape: { 橙: '#f2a65a', 緑: '#7cc29a', 桃: '#ee92b0', 青: '#86aee8' } };
+const colorsOf = k => Object.entries(PALETTE[k] ?? INKS);
+const SIZES = [['細', 0.6], ['中', 1], ['太', 1.6]], RUB = [['小', 5], ['中', 9], ['大', 20]];
+let mode = 'pen'; // pen = 書く、eraser = 消しゴム、lasso = 投げ縄
+let tools = { pen: 'ball', set: {}, rub: 9, part: false }; // set = 道具ごとの色と太さ
+try { const t = JSON.parse(localStorage.tools); if (PENS[t.pen]) tools = { ...tools, ...t }; } catch {}
+const kit = (k = tools.pen) => tools.set[k] ??= { color: colorsOf(k)[0][1], w: 1 };
+const keep = () => { try { localStorage.tools = JSON.stringify(tools); } catch {} };
 let finger = localStorage.finger === '1';
 let undo = [], redo = [];
 
@@ -272,20 +216,32 @@ function button(parent, html, label, onclick) {
   return b;
 }
 const penButtons = Object.entries(PENS).map(([k, p]) => {
-  const b = button($('pens'), `<svg><use href="#i-${k}"/></svg><span><span class="name">${p.name} </span>×${p.mult}</span>`, `${p.name} ${p.mult}倍`, () => { pen = k; erasing = false; syncTools(); });
+  const b = button($('pens'), `<svg><use href="#i-${k}"/></svg><span><span class="name">${p.name} </span>×${p.mult}</span>`, `${p.name} ${p.mult}倍`, () => {
+    if (mode === 'pen' && tools.pen === k) return toolMenu(b); // もう一度押すと、太さと色
+    tools.pen = k; use('pen');
+  });
   b.className = 'tool pen';
   return [k, b];
 });
-const colorButtons = Object.entries(COLORS).map(([n, c]) => {
-  const b = button($('colors'), `<i style="background:${c}"></i>`, n, () => { color = c; erasing = false; syncTools(); });
-  b.className = 'color';
-  return [c, b];
-});
+function use(m) { mode = m; if (m !== 'lasso') band.clear(); keep(); syncTools(); }
+let colorsFor = '', colorButtons = [];
 function syncTools() {
-  for (const [k, b] of penButtons) b.setAttribute('aria-pressed', !erasing && k === pen);
+  const { color, w } = kit(), rub = mode === 'eraser';
+  for (const [k, b] of penButtons) { b.setAttribute('aria-pressed', mode === 'pen' && k === tools.pen); b.style.setProperty('--pen', kit(k).color); }
+  if (colorsFor !== tools.pen) {
+    colorsFor = tools.pen; $('colors').replaceChildren();
+    colorButtons = colorsOf(tools.pen).slice(0, 4).map(([n, c]) => {
+      const b = button($('colors'), `<i style="background:${c}"></i>`, n, () => { kit().color = c; use('pen'); });
+      b.className = 'color';
+      return [c, b];
+    });
+  }
   for (const [c, b] of colorButtons) b.setAttribute('aria-pressed', c === color);
-  $('eraser').setAttribute('aria-pressed', erasing);
-  $('pens').style.setProperty('--pen', color);
+  $('eraser').setAttribute('aria-pressed', rub);
+  $('lasso').setAttribute('aria-pressed', mode === 'lasso');
+  $('size').replaceChildren(rub ? dot(tools.rub + 6, '#8b95a8') : bar(tools.pen, w, color));
+  $('size').disabled = mode === 'lasso';
+  tail.classList.toggle('marker', mode === 'pen' && tools.pen === 'marker');
   $('finger').checked = finger;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
@@ -296,13 +252,56 @@ function syncTools() {
   $('next').querySelector('use').setAttribute('href', end ? '#i-plus' : '#i-right');
   $('next').setAttribute('aria-label', end ? 'ページを追加' : '次のページ');
 }
-$('eraser').onclick = () => { erasing = !erasing; syncTools(); };
+$('eraser').onclick = () => (mode === 'eraser' ? toolMenu($('eraser')) : use('eraser'));
+$('lasso').onclick = () => {
+  use(mode === 'lasso' ? 'pen' : 'lasso');
+  if (mode === 'lasso' && !localStorage.lassoTip) { localStorage.lassoTip = 1; toast('囲んで選びます。写真は押すだけで選べます'); }
+};
+$('size').onclick = () => toolMenu($('size'));
 $('finger').onchange = e => { finger = e.target.checked; localStorage.finger = finger ? '1' : '0'; };
+
+// ---------- 小さなメニュー ----------
+// list = [[名前か印, 押したとき, 'danger' か 選択中か]]、groups = [見出し, 同じ形の一覧]。外側を押すと閉じる
+function menu(at, list, ...groups) {
+  const pop = $('pop'), item = parent => ([label, run, state]) => {
+    const b = button(parent, '', '', run);
+    if (label.nodeType) { b.append(label); b.setAttribute('aria-label', label.title); b.className = 'color'; } else b.textContent = label;
+    if (state === 'danger') b.className = 'danger'; else if (state !== undefined) b.setAttribute('aria-pressed', !!state);
+  };
+  pop.replaceChildren();
+  list.forEach(item(pop));
+  for (const [title, items] of groups) {
+    const h = document.createElement('h3'), row = document.createElement('div');
+    h.textContent = title; pop.append(h, row);
+    items.forEach(item(row));
+  }
+  if (!pop.open) pop.showModal();
+  const a = at.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, (a.left + a.right - w) / 2))}px`;
+  pop.style.top = `${a.bottom + 8 + h < innerHeight ? a.bottom + 8 : Math.max(8, a.top - h - 8)}px`;
+}
+for (const id of ['pop', 'pagesDlg', 'newDlg']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
+const dot = (size, color, name = '', w = size) => { const i = document.createElement('i'); i.style.cssText = `width:${w}px;height:${size}px;background:${color}`; i.title = name; return i; };
+const bar = (pen, w, color, name) => dot((PALETTE[pen] ? [8, 14, 22] : [2, 4, 8])[SIZES.findIndex(s => s[1] === w)], color, name, 26); // 太さは短い線で見せる。丸だと色と紛れる
+function toolMenu(at) {
+  const set = f => () => { f(); use(mode); toolMenu(at); };
+  if (mode === 'eraser') return menu(at, [],
+    ['大きさ', RUB.map(([n, r]) => [dot(r + 6, '#8b95a8', n), set(() => { tools.rub = r; }), tools.rub === r])],
+    ['消し方', [['線ごと', set(() => { tools.part = false; }), !tools.part], ['なぞった所だけ', set(() => { tools.part = true; }), tools.part]]]);
+  const k = tools.pen, now = kit(), tapes = page.strokes.filter(s => s.pen === 'tape');
+  const all = open => () => { $('pop').close(); tapes.forEach(s => { s.open = open; }); patch(tapes.map(box)); changed(); };
+  menu(at, [],
+    ['太さ', SIZES.map(([n, w]) => [bar(k, w, now.color, n), set(() => { now.w = w; }), now.w === w])],
+    ['色', colorsOf(k).map(([n, c]) => [dot(24, c, n), set(() => { now.color = c; }), now.color === c])],
+    [k === 'tape' ? '答えの上に引いて隠します。触れるとめくれます' : '書いたまま少し止めると、直線・丸・三角・四角に直ります', []],
+    ...(k === 'tape' && tapes.length ? [['このページのテープ', [['全部隠す', all(false)], ['全部めくる', all(true)]]]] : []));
+}
 
 // 線は書き換えないので、配列の浅いコピーだけで履歴になる
 function remember() { undo.push(page.strokes.slice()); if (undo.length > 100) undo.shift(); redo = []; }
 function step(from, to) {
   if (!from.length || cur) return;
+  band.clear();
   to.push(page.strokes);
   swap(from.pop());
   changed(); syncTools();
@@ -310,7 +309,7 @@ function step(from, to) {
 $('undo').onclick = () => step(undo, redo);
 $('redo').onclick = () => step(redo, undo);
 addEventListener('keydown', e => {
-  if (!page || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+  if (!page || document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
   e.preventDefault();
   e.shiftKey ? step(redo, undo) : step(undo, redo);
 });
@@ -326,7 +325,9 @@ function penRest() {
 let ready = false; // 大きな演出がたまっている
 const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, lastY < innerHeight * 0.55);
 
-let cur = null;        // 書いている途中の線、または消しゴムの動き
+let cur = null;        // 書いている途中の線（kind: 'ink'）、または消しゴム（'erase'）、投げ縄（'loop' 'drag'）の動き
+const writing = () => cur?.kind === 'ink';
+const lassoing = () => cur?.kind === 'loop' || cur?.kind === 'drag';
 let lastPen = -1e9;    // 最後にペンが触れた時刻
 const touches = new Map();
 let gesture = null;
@@ -343,30 +344,45 @@ function clearTail() {
 }
 function drawTail(e) { // 確定前の先端と予測点。見かけの遅れを減らす
   clearTail();
-  const { pts, pen, color } = cur, n = pts.length;
-  const t = Array.from(pts.slice(Math.max(0, n - 6)));
-  const from = t.length / 3 - 1;
-  for (const q of e.getPredictedEvents?.() ?? []) t.push(...toPage(q), pts[n - 1]);
-  drawStroke(tctx, { pen, color, pts: t }, from);
-  const xs = t.filter((_, i) => i % 3 === 0), ys = t.filter((_, i) => i % 3 === 1);
-  const x = Math.min(...xs) - 20, y = Math.min(...ys) - 20;
-  tailBox = [x, y, Math.max(...xs) + 20 - x, Math.max(...ys) + 20 - y];
+  const { pts, whole } = cur, n = pts.length, t = Array.from(whole ? pts : pts.slice(Math.max(0, n - 6))), from = whole ? 0 : t.length / 3 - 1;
+  if (!cur.fixed && !cur.line) for (const q of e.getPredictedEvents?.() ?? []) t.push(...toPage(q), pts[n - 1]);
+  drawStroke(tctx, { ...cur, pts: t }, from);
+  const b = box({ ...cur, pts: t }), x = b[0] - 14, y = b[1] - 14;
+  tailBox = [x, y, b[2] + 14 - x, b[3] + 14 - y];
 }
 
+const band = lasso({
+  page: () => page, view, pics: () => pics, swap, remember, toast,
+  colors: k => colorsOf(k).slice(0, 4),
+  saved: () => { changed(); syncTools(); },
+  hide(set, soon) { // soon = すぐ別の線に差し替えるので、元の場所を描き直さない
+    const was = [...(hidden ?? set ?? [])];
+    hidden = set;
+    if (!soon && was.length) { patch(was.map(box)); if (was.some(isUnder)) drawSheet(); }
+  },
+  tail(draw) {
+    tctx.save(); tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, tail.width, tail.height); tctx.restore();
+    if (draw) { place(tctx, screen()); draw(tctx); }
+  },
+  need: async list => { for (const [id, img] of await pictures({ strokes: list.filter(s => !pics.has(s.img)) })) pics.set(id, img); },
+});
+
 function startStroke(e) {
-  const [x, y] = toPage(e);
+  const [x, y] = toPage(e), base = { id: e.pointerId, touch: e.pointerType === 'touch', tokens: 0 };
+  if (mode === 'lasso') { stage.setPointerCapture(e.pointerId); cur = { ...base, ...band.down(x, y) }; return; }
   if (x < 0 || y < 0 || x > PAGE_W || y > PAGE_H) return;
   stage.setPointerCapture(e.pointerId);
-  cur = { id: e.pointerId, touch: e.pointerType === 'touch', erasing, pen, color, pts: [], tokens: 0 };
-  if (erasing) return erase(e);
-  cur.pts.push(x, y, pressure(e));
+  if (mode === 'eraser') { cur = { ...base, kind: 'erase' }; return erase(e); }
+  const pen = tools.pen, { color, w } = kit();
+  // whole = 書き終わるまで先端の層にだけ描く、line = 始点と終点だけの直線、far = 始点からいちばん離れた長さ、still = 止まっているかを見る点
+  cur = { ...base, kind: 'ink', pen, color, ...(w !== 1 && { w }), pts: [x, y, pressure(e)], whole: pen === 'marker' || pen === 'tape', line: pen === 'tape', far: 0, still: [x, y] };
   run.strokes++;
   fx.down(x, y);
   charge(1); // 点を打つだけでも少し減る
   drawTail(e);
 }
 function charge(units) {
-  const c = consume(() => spend(usage, cur.pen, units, cur.pts.at(-1), Date.now()));
+  const c = consume(() => spend(usage, cur.pen, units, cur.pts.at(-1), Date.now(), cur.w));
   cur.tokens += c;
   run.wrote += c;
 }
@@ -408,33 +424,60 @@ function extend(e) {
     let [x, y] = toPage(s);
     x = Math.max(0, Math.min(PAGE_W, x));
     y = Math.max(0, Math.min(PAGE_H, y));
-    const p = cur.pts, n = p.length, d = Math.hypot(x - p[n - 3], y - p[n - 2]);
+    const p = cur.pts, n = p.length, len = Math.hypot(x - p[0], y - p[1]);
+    cur.far = Math.max(cur.far, len);
+    if (cur.line) { // 終点だけを動かす
+      cur.pts = [p[0], p[1], p[2], ...straighten(p[0], p[1], x, y), p[2]];
+      fx.move(x, y);
+      if (cur.pen === 'tape' && len > (cur.paid ?? 0)) { charge(len - (cur.paid ?? 0)); cur.paid = len; } // 伸ばした分だけ減る
+      continue;
+    }
+    if (cur.fixed) continue; // 直した図形は、離すまでそのまま
+    const d = Math.hypot(x - p[n - 3], y - p[n - 2]);
     if (d * view.s < 0.7) continue; // 静止中の細かい震えは点にも消費にもしない
     p.push(x, y, p[n - 1] * 0.6 + pressure(s) * 0.4);
     fx.move(x, y);
     charge(d);
-    drawStroke(ictx, cur, n / 3 - 1, n / 3 - 1);
+    if (!cur.whole) drawStroke(ictx, cur, n / 3 - 1, n / 3 - 1);
+    if (Math.hypot(x - cur.still[0], y - cur.still[1]) * view.s > 5) { cur.still = [x, y]; clearTimeout(holdTimer); holdTimer = setTimeout(neat, 550, e); }
   }
   drawTail(e);
 }
+let holdTimer = 0;
+function neat(e) { // 書いたまま止めると、直線や図形に直す
+  const p = writing() && !cur.line && shape(cur.pts);
+  if (!p) return;
+  if (!cur.whole) patch([box({ ...cur })]);
+  Object.assign(cur, { pts: p, whole: true, fixed: true, line: p.length === 6 });
+  drawTail(e);
+}
+const tapeAt = (x, y) => page.strokes.filter(s => s.pen === 'tape' && hits(s.pts, x, y, widthOf('tape', 0, s.w) / 2)).at(-1);
+function flip(s) { // テープをめくる・戻す。思い出している間も勉強なので、コンボを続ける
+  s.open = !s.open;
+  patch([box(s)]);
+  if (run.start) burst(0, meter());
+  changed();
+}
 function erase(e) {
-  const r = 9 / view.s;
   for (const s of samples(e)) {
-    const [x, y] = toPage(s);
-    const left = page.strokes.filter(k => !hits(k.pts, x, y, r + PENS[k.pen].base / 2));
-    if (left.length === page.strokes.length) continue;
+    const [x, y] = toPage(s), reach = k => tools.rub / view.s + widthOf(k.pen, 0.5, k.w) / 2;
+    const near = page.strokes.filter(k => k.pen !== 'photo' && hits(k.pts, x, y, reach(k))), lid = near.filter(k => k.pen === 'tape' && !k.open);
+    const gone = new Set(lid.length ? lid : near); // テープで隠れている字は、テープごしに消さない
+    if (!gone.size) continue;
     if (!cur.changed) { remember(); cur.changed = true; }
-    swap(left);
+    swap(page.strokes.flatMap(k => (!gone.has(k) ? k : tools.part && k.pen !== 'tape' ? cut(k.pts, x, y, reach(k)).map(pts => ({ ...k, pts })) : [])));
   }
 }
 function finish(discard = false) {
   if (!cur) return;
   const c = cur;
   cur = null;
+  clearTimeout(holdTimer);
   penRest();
   if (resizeLater) queueMicrotask(resized); // 線を紙に足したあとで描き直す
+  if (c.kind === 'loop' || c.kind === 'drag') { band.up(c, discard); return syncTools(); }
   clearTail();
-  if (c.erasing) { if (c.changed) changed(); return syncTools(); }
+  if (c.kind === 'erase') { if (c.changed) changed(); return syncTools(); }
   if (!discard) {
     const more = stroke(board, c.tokens);
     if (more) consume(() => drain(usage, 'skill', more, Date.now()));
@@ -442,14 +485,15 @@ function finish(discard = false) {
   }
   page.tokens += c.tokens; // 消しても戻しても、使ったトークンは返さない
   book.tokens += c.tokens;
-  const s = { pen: c.pen, color: c.color, pts: Float32Array.from(c.pts) };
-  if (discard) patch([box(s)]);
+  const s = { pen: c.pen, color: c.color, ...(c.w && { w: c.w }), pts: Float32Array.from(c.pts) }, tap = !discard && c.far < 3 && tapeAt(c.pts[0], c.pts[1]);
+  if (discard || tap || (c.pen === 'tape' && c.far < 3)) { patch([box(s)]); if (tap) flip(tap); }
   else {
-    const gone = scribbled(s.pts, page.strokes);
+    const gone = c.whole ? new Set() : scribbled(s.pts, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
     remember();
     if (gone.size) { // 下の線ごと消え、ぐちゃぐちゃ自体も残さない
       swap(page.strokes.filter(k => !gone.has(k)), [s]);
-    } else {
+    } else if (c.whole) swap([...page.strokes, s]);
+    else {
       page.strokes.push(s);
       drawStroke(ictx, s, s.pts.length / 3 - 1);
       if (!baseStale) { place(bctx, { s: BASE, x: 0, y: 0 }); drawStroke(bctx, s); }
@@ -474,13 +518,13 @@ stage.addEventListener('pointerdown', e => {
   if ((cur && !cur.touch) || e.timeStamp - lastPen < 600) return;
   touches.set(e.pointerId, local(e));
   stage.setPointerCapture(e.pointerId);
-  if (finger && touches.size === 1) return startStroke(e);
+  if (touches.size === 1 && (finger || (mode === 'lasso' && band.holds(...toPage(e))))) return startStroke(e); // 選んだものは指でも動かせる
   finish(true);
   startGesture();
 });
 stage.addEventListener('pointermove', e => {
   if (e.pointerType === 'pen' && e.buttons) lastPen = e.timeStamp;
-  if (cur?.id === e.pointerId) return cur.erasing ? erase(e) : extend(e);
+  if (cur?.id === e.pointerId) return cur.kind === 'ink' ? extend(e) : cur.kind === 'erase' ? erase(e) : band.move(cur, ...toPage(e));
   if (!touches.has(e.pointerId) || !gesture) return;
   touches.set(e.pointerId, local(e));
   moveGesture();
@@ -500,7 +544,7 @@ const center = () => {
   return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) };
 };
 function startGesture() {
-  gesture = { from: center(), view: { ...view }, pinched: touches.size > 1 || !!gesture?.pinched, dx: 0, dy: 0, moved: gesture?.moved };
+  gesture = { from: center(), view: { ...view }, pinched: touches.size > 1 || !!gesture?.pinched, dx: 0, dy: 0, moved: gesture?.moved, at: gesture?.at ?? performance.now(), n: Math.max(touches.size, gesture?.n ?? 0) }; // at = 触れ始め、n = いちばん多いときの指の数
 }
 function moveGesture() {
   const g = gesture, c = center();
@@ -519,6 +563,11 @@ function endGesture(ok) {
   const g = gesture;
   gesture = null;
   if (g.moved) renderSoon(false);
+  else if (ok && performance.now() - g.at < 300) { // 軽く触れただけ。2本指 = 戻す、3本指 = 進む、1本指 = テープをめくる
+    if (g.n === 1) { const t = tapeAt((g.from.x - view.x) / view.s, (g.from.y - view.y) / view.s); if (t) flip(t); }
+    else if (g.n === 2 && undo.length) { step(undo, redo); toast('戻しました'); }
+    else if (g.n === 3 && redo.length) { step(redo, undo); toast('進めました'); }
+  }
   const fits = PAGE_W * view.s <= W + 1;
   if (ok && !g.pinched && fits && Math.abs(g.dx) > 80 && Math.abs(g.dx) > 2 * Math.abs(g.dy)) turn(g.dx < 0 ? 1 : -1);
 }
@@ -532,7 +581,7 @@ stage.addEventListener('wheel', e => { // PCで確認するとき用
 }, { passive: false });
 
 // ---------- ページとノート ----------
-const blank = () => ({ id: newId(), tokens: 0, strokes: [] });
+const blank = (paper = 'grid') => ({ id: newId(), tokens: 0, paper, strokes: [] });
 let busy = false;
 async function guard(fn) { // 読み書き中の連打で二重に動かさない
   if (busy) return;
@@ -540,41 +589,75 @@ async function guard(fn) { // 読み書き中の連打で二重に動かさな�
   try { await fn(); } catch (e) { console.error(e); toast('読み書きに失敗しました。もう一度試してください'); }
   busy = false;
 }
+async function open(id) { // ページを読んで見せる
+  const p = await tx('readonly', (_, s) => s.get(id)), next = await pictures(p);
+  for (const i of pics.values()) i.close();
+  pics = next;
+  show(p);
+  if (book.last !== id) { book.last = id; await tx('readwrite', b => { b.put(book); }); } // 次に開いたとき、ここから続ける
+}
 function show(p) {
+  band.clear();
   page = p;
   undo = []; redo = [];
   baseStale = true;
   clearTimeout(idleTimer); // 待っている大技や通知は、次に書いて止まったときに出す
   fx.stop(); // 前のページの技を、めくった先に残さない
-  fx.marks(p.strokes);
+  backdrop(); marks();
   if (W) fit();
   render(); syncTools();
 }
 const turn = by => guard(async () => {
-  finish();
+  finish(lassoing());
   if (!await flush()) return;
   const i = book.pages.indexOf(page.id) + by;
   if (i < 0) return;
-  if (i < book.pages.length) return show(await tx('readonly', (b, s) => s.get(book.pages[i])));
-  if (!page.strokes.length) return toast('このページに何か書くと、次のページを足せます');
-  const p = blank(), next = { ...book, pages: [...book.pages, p.id], updated: Date.now() };
-  await tx('readwrite', (b, s) => { s.put(p); b.put(next); });
-  book = next;
-  show(p);
+  if (i < book.pages.length) return open(book.pages[i]);
+  if (!page.strokes.length && !page.bg) return toast('このページに何か書くと、次のページを足せます');
+  const p = blank(page.bg ? 'grid' : page.paper);
+  await edit([...book.pages, p.id], [p]);
+  await open(p.id);
 });
+// ページの並びを変える。puts = 足すページ、drops = 消すページの id
+async function edit(pages, puts = [], drops = []) {
+  const at = book.pages.indexOf(page.id), next = { ...book, pages, updated: Date.now() };
+  await tx('readwrite', (b, s) => { puts.forEach(p => s.put(p)); drops.forEach(id => s.delete(id)); b.put(next); });
+  book = next;
+  if (drops.includes(page.id)) await open(pages[Math.min(at, pages.length - 1)]);
+  if (drops.length) await clean();
+  syncTools();
+}
+const clean = () => sweep([...band.images(), ...(page ? [...undo, ...redo, page.strokes].flatMap(imagesOf) : [])]);
+$('pagesBtn').onclick = () => guard(async () => {
+  finish(lassoing());
+  if (!await flush()) return;
+  openPages({
+    book: () => book, page: () => page, go: id => guard(() => open(id)), edit, menu, guard, toast, blank,
+    async copyPage(id) { // 絵は同じものを使う。どのページからも使われなくなったら clean() が消す
+      return { ...await tx('readonly', (_, s) => s.get(id)), id: newId(), tokens: 0 };
+    },
+    async setPaper(id, paper) {
+      const p = id === page.id ? page : await tx('readonly', (_, s) => s.get(id));
+      p.paper = paper;
+      await tx('readwrite', (_, s) => { s.put(p); });
+      if (p === page) { backdrop(); marks(); render(); }
+    },
+  });
+});
+$('closePages').onclick = () => $('pagesDlg').close();
 $('prev').onclick = () => turn(-1);
 $('next').onclick = () => turn(1);
 
 async function openBook(b) {
-  const p = await tx('readonly', (_, s) => s.get(b.pages.at(-1))); // 続きから書けるよう最後のページを開く
-  book = b;
+  page = null; book = b;
   $('library').hidden = true;
   $('note').hidden = $('back').hidden = false;
-  show(p);
+  await open(b.pages.includes(b.last) ? b.last : b.pages.at(-1));
 }
 $('back').onclick = () => guard(async () => {
-  finish();
+  finish(lassoing());
   if (!await flush()) return;
+  band.clear();
   book = page = null;
   clearTimeout(idleTimer);
   waiting = []; ready = false;
@@ -583,27 +666,122 @@ $('back').onclick = () => guard(async () => {
   $('library').hidden = false;
   await listBooks();
 });
-$('newBook').onclick = () => guard(async () => {
-  const title = prompt('ノートの名前', '無題のノート')?.trim();
-  if (!title) return;
-  const p = blank(), b = { id: newId(), title, updated: Date.now(), tokens: 0, pages: [p.id] };
-  await tx('readwrite', (bs, s) => { s.put(p); bs.put(b); });
-  await openBook(b);
+const makeBook = (title, pages) => ({ id: newId(), title, updated: Date.now(), tokens: 0, pages });
+$('newBook').onclick = () => { $('bookName').value = '無題のノート'; $('newDlg').showModal(); $('bookName').select(); };
+$('cancelBook').onclick = () => $('newDlg').close();
+$('newDlg').querySelector('form').onsubmit = e => {
+  e.preventDefault();
+  $('newDlg').close();
+  guard(async () => {
+    const p = blank(new FormData(e.target).get('paper')), b = makeBook($('bookName').value.trim() || '無題のノート', [p.id]);
+    await tx('readwrite', (bs, s) => { s.put(p); bs.put(b); });
+    await openBook(b);
+  });
+};
+for (const [k, name] of Object.entries(PAPERS)) {
+  const l = document.createElement('label'), c = document.createElement('canvas'), g = c.getContext('2d');
+  l.innerHTML = `<input type="radio" name="paper" value="${k}"${k === 'grid' ? ' checked' : ''}>`;
+  c.width = 264; c.height = 176; g.scale(1.1, 1.1);
+  drawPage(g, { paper: k, strokes: [] }, new Map());
+  l.append(c, name); $('papers').append(l);
+}
+
+// ---------- 写真と PDF ----------
+$('photo').onclick = () => $('photoFile').click();
+$('photoFile').onchange = () => guard(async () => {
+  const f = $('photoFile').files[0];
+  $('photoFile').value = '';
+  if (!f || !page) return;
+  let img;
+  try { img = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { console.error(e); return toast('この画像は開けませんでした'); }
+  const c = document.createElement('canvas'), k = Math.min(1, 1800 / Math.max(img.width, img.height)), g = c.getContext('2d');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  const id = newId(), buf = await jpeg(c), { width, height } = c;
+  await tx('readwrite', (b, s, i) => { i.put({ id, buf }); });
+  pics.set(id, await createImageBitmap(c));
+  c.width = 0;
+  const z = Math.min(420 / width, 420 / height), w = width * z, h = height * z; // いま見えている所の真ん中へ
+  const mid = (from, size, all, own) => (Math.max(0, -from / view.s) + Math.min(all, (size - from) / view.s)) / 2 - own / 2, x = mid(view.x, W, PAGE_W, w), y = mid(view.y, H, PAGE_H, h);
+  const s = { pen: 'photo', color: '#000', img: id, pts: Float32Array.from([x, y, 0, x + w, y + h, 0]) };
+  remember(); swap([...page.strokes, s]); changed(); use('lasso');
+  band.select([s]);
 });
+let pdfInto = false; // true = 開いているノートに足す
+const choosePdf = into => () => { pdfInto = into; $('pdfFile').click(); };
+$('pdfNew').onclick = choosePdf(false);
+$('pdfAdd').onclick = choosePdf(true);
+$('pdfFile').onchange = () => guard(async () => {
+  const f = $('pdfFile').files[0], made = [];
+  $('pdfFile').value = '';
+  if (!f) return;
+  toast('PDFを読み込んでいます…', true);
+  try {
+    await readPdf(f, async (buf, n, all) => {
+      const p = { ...blank('plain'), bg: newId() };
+      await tx('readwrite', (b, s, i) => { i.put({ id: p.bg, buf }); s.put(p); });
+      made.push(p.id);
+      toast(`PDFを読み込んでいます… ${n}/${all}ページ`, true);
+    });
+    if (pdfInto) {
+      const at = book.pages.indexOf(page.id) + 1;
+      await edit([...book.pages.slice(0, at), ...made, ...book.pages.slice(at)]);
+      $('pagesDlg').close();
+      await open(made[0]);
+    } else {
+      const b = { ...makeBook(f.name.replace(/\.pdf$/i, '') || 'PDF', made), last: made[0] };
+      await tx('readwrite', bs => { bs.put(b); });
+      await openBook(b);
+    }
+    toast(`${made.length}ページを読み込みました`);
+  } catch (e) {
+    console.error(e);
+    toast(e?.name === 'PasswordException' ? 'パスワード付きのPDFは読み込めません' : 'PDFを読み込めませんでした。空き容量とファイルを確かめてください');
+    await tx('readwrite', (b, s) => { made.forEach(id => s.delete(id)); }); // 途中までの分を残さない
+    await clean();
+  }
+});
+$('pdfOut').onclick = () => guard(async () => {
+  const c = document.createElement('canvas'), { pages, title } = book;
+  c.width = 1800; c.height = Math.round(1800 * PAGE_H / PAGE_W);
+  const g = c.getContext('2d');
+  async function* shots() {
+    for (const [i, id] of pages.entries()) {
+      toast(`PDFを作っています… ${i + 1}/${pages.length}ページ`, true);
+      const p = await tx('readonly', (_, s) => s.get(id)), all = await pictures(p);
+      g.setTransform(c.width / PAGE_W, 0, 0, c.height / PAGE_H, 0, 0);
+      drawPage(g, p, all);
+      for (const x of all.values()) x.close();
+      yield [await jpeg(c), c.width, c.height];
+    }
+  }
+  const pdf = await writePdf(shots());
+  toast(`${pages.length}ページのPDFを作りました`);
+  await give(pdf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`);
+});
+// できたファイルを渡す。iPad では共有の画面を開き、開けなければ保存にする
+async function give(blob, name) {
+  const files = [new File([blob], name, { type: blob.type })];
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files })) {
+    try { return await navigator.share({ files }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
 
 async function listBooks() {
   const books = (await tx('readonly', b => b.getAll())).sort((a, b) => b.updated - a.updated);
   const items = [];
   for (const b of books) {
     const li = document.createElement('li');
-    const open = button(li, '<canvas width="400" height="566"></canvas><strong></strong><small></small>', '', () => guard(() => openBook(b)));
-    open.className = 'open';
-    open.querySelector('strong').textContent = b.title;
-    open.querySelector('small').textContent = `${b.pages.length}ページ · ${fmt(b.tokens)} tokens`;
-    const c = open.querySelector('canvas').getContext('2d');
-    c.scale(0.5, 0.5);
-    paper(c);
-    for (const s of (await tx('readonly', (_, st) => st.get(b.pages[0]))).strokes) drawStroke(c, s);
+    const card = button(li, '<canvas></canvas><strong></strong><small></small>', '', () => guard(() => openBook(b)));
+    card.className = 'open';
+    card.querySelector('strong').textContent = b.title;
+    card.querySelector('small').textContent = `${b.pages.length}ページ · ${fmt(b.tokens)} tokens`;
+    thumb(card.querySelector('canvas'), b.pages[0]);
     const ops = document.createElement('div');
     ops.className = 'ops';
     button(ops, '名前を変更', `${b.title}の名前を変更`, () => guard(async () => {
@@ -615,6 +793,7 @@ async function listBooks() {
     button(ops, '削除', `${b.title}を削除`, () => guard(async () => {
       if (!confirm(`「${b.title}」の${b.pages.length}ページをすべて削除します。元に戻せません。`)) return;
       await tx('readwrite', (bs, s) => { bs.delete(b.id); for (const id of b.pages) s.delete(id); });
+      await clean();
       await listBooks();
     })).className = 'danger';
     li.append(ops);
@@ -625,12 +804,18 @@ async function listBooks() {
 }
 
 // ---------- バックアップ ----------
+const base64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 $('export').onclick = () => guard(async () => {
-  const books = await tx('readonly', b => b.getAll()), pages = await tx('readonly', (_, s) => s.getAll());
-  const round = v => Math.round(v * 1000) / 1000;
-  const data = { app: 'token-note', usage, squad: fx.squad(), books, pages: pages.map(p => ({ ...p, strokes: p.strokes.map(s => ({ ...s, pts: Array.from(s.pts, round) })) })) };
+  const books = await tx('readonly', b => b.getAll()), round = v => Math.round(v * 1000) / 1000;
+  const parts = [JSON.stringify({ app: 'token-note', usage, squad: fx.squad(), books }).slice(0, -1)]; // 絵が多くても1本の長い文字列にしないよう、少しずつ足す
+  for (const [name, at, form] of [['pages', 1, p => ({ ...p, strokes: p.strokes.map(s => ({ ...s, pts: Array.from(s.pts, round) })) })], ['images', 2, i => ({ id: i.id, data: base64(i.buf) })]]) {
+    parts.push(`,"${name}":[`);
+    for (const [n, id] of (await tx('readonly', (...s) => s[at].getAllKeys())).entries()) parts.push(n ? ',' : '', JSON.stringify(form(await tx('readonly', (...s) => s[at].get(id)))));
+    parts.push(']');
+  }
+  parts.push('}');
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob(parts, { type: 'application/json' }));
   a.download = `token-note-${dayKey(Date.now())}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -644,7 +829,7 @@ $('file').onchange = () => guard(async () => {
   let d, team;
   try { const t = await f.text(); d = parseBackup(t); team = JSON.parse(t).squad; } catch (e) { console.error(e); return toast('このファイルは復元できません。バックアップのJSONを選んでください'); }
   if (!confirm(`${d.books.length}冊を復元します。同じノートがこの端末にあれば、バックアップの内容で上書きします。`)) return;
-  await tx('readwrite', (b, s) => { d.pages.forEach(p => s.put(p)); d.books.forEach(x => b.put(x)); });
+  await tx('readwrite', (b, s, i) => { d.images.forEach(x => i.put(x)); d.pages.forEach(p => s.put(p)); d.books.forEach(x => b.put(x)); });
   if (d.usage.total > usage.total) { usage = d.usage; saveUsage(); shown = usage.total; if (team) fx.setSquad(team); }
   await listBooks();
   paint();
@@ -726,7 +911,7 @@ function glow(at) {
   if (on) glowing = requestAnimationFrame(glow);
 }
 function paint() {
-  const now = Date.now(), team = fx.members(), all = life(board, team), rest = cur && !cur.erasing ? 1 : 1 - (now - run.last) / 1000 / all;
+  const now = Date.now(), team = fx.members(), all = life(board, team), rest = writing() ? 1 : 1 - (now - run.last) / 1000 / all;
   if (run.start && rest <= 0) { toast(`コンボ終了 ${fmt(run.tokens)} tokens`); run = newRun(); reset(); combo.reset(); }
   const box = $('combo');
   box.hidden = !run.start || fx.current() === 'off';
@@ -773,7 +958,7 @@ let soft = Math.min(100, Math.max(0, Number(localStorage.vivid ?? 60) || 0)); //
 const setSoft = v => { soft = v; fx.setPower(v); };
 setSoft(soft);
 $('fxSoft').oninput = e => { setSoft(Number(e.target.value)); localStorage.vivid = soft; };
-$('squadBtn').onclick = () => { finish(); openSquad(paint); };
+$('squadBtn').onclick = () => { finish(lassoing()); openSquad(paint); };
 $('fxTry').onclick = () => { $('stats').close(); showFx('skill') || toast(fx.current() === 'off' ? '演出は「なし」になっています' : '編成に隊員がいません'); drawHud(); };
 $('closeStats').onclick = () => $('stats').close();
 for (const [id, k] of [['maxFive', 'five'], ['maxWeek', 'week']]) $(id).onchange = e => {

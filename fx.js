@@ -65,8 +65,10 @@ export function still(c, k, t, x, y, w, h, wide = 620) {
 // ---------- どこに書いてあるかの地図 ----------
 // 10単位ごとのマスに、線が通ったかどうかを持つ。空いた所を探すのと、字の近くを明るく保つのに使う
 const CELL = 10, GW = Math.ceil(PAGE_W / CELL), GH = Math.ceil(PAGE_H / CELL), map = new Uint8Array(GW * GH);
-let fresh = null, mapped = false; // fresh = 数え直す線の一覧
+let fresh = null, mapped = false, print = null, flat = false; // fresh = 数え直す線の一覧、print = PDFや写真の字があるマス、flat = 方眼を波打たせない
+export { GW, GH };
 export function marks(strokes) { fresh = strokes; }
+export function backdrop(cells, grid) { print = cells; flat = !grid; } // このあと marks() を呼ぶ
 function mark(x0, y0, x1, y1) {
   const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / CELL) || 1;
   for (let i = 0; i <= n; i++) map[clamp(Math.floor((y0 + (y1 - y0) * i / n) / CELL), 0, GH - 1) * GW + clamp(Math.floor((x0 + (x1 - x0) * i / n) / CELL), 0, GW - 1)] = 255;
@@ -83,7 +85,7 @@ export function busy(x0, y0, x1, y1) {
 export const tint = () => (theme === 'ops' ? now && SCENES[now.op].pal : REST[theme]?.pal) ?? ['#2f66e0', '#6c9bff', '#cfdcff'];
 function remap() {
   if (fresh) {
-    map.fill(0);
+    if (print) map.set(print); else map.fill(0);
     for (const { pts } of fresh) for (let i = 0; i < pts.length; i += 3) { const j = i ? i - 3 : i; mark(pts[j], pts[j + 1], pts[i], pts[i + 1]); }
     fresh = null; mapped = false;
   }
@@ -167,17 +169,17 @@ function step(at) {
   const cap = mix(Math.min(1, power * 4), 1, strong);
   // 画面全体の演出。技の下に敷く。字の近くでは強く透かして、細い線が書いた線と紛れないようにする
   const spot = p => ({ x: X(p.x), y: Y(p.y), gx: X(p.gx), gy: Y(p.gy), a: p.a, flow: p.flow, grand: p.grand, glyph: p.glyph, path: p.path?.map(([x, y]) => [X(x), Y(y)]) }), wide = live.filter(p => p.k.skill);
+  const over = { add: g.add, ripple() {} };
   if (cap > 0.01) for (const p of wide) {
     const t = Math.max(0, at - p.t0) / 1000;
-    draw({ add() {}, ripple: g.ripple }, p.k, spot(p), t, u); // 方眼の波は紙を描き直すので、技の分も先に済ませる
-    draw(g, p.k, spot(p), t, u, [0, 0, W, H]);
+    if (!flat) draw({ add() {}, ripple: g.ripple }, p.k, spot(p), t, u); // 方眼の波は紙を描き直すので、技の分も先に済ませる
+    draw(flat ? over : g, p.k, spot(p), t, u, [0, 0, W, H]);
     stats.parts += g.count;
     g.flush(palette(p.k), v, [low[0], low[1], mix(0.86, 0.6, strong), low[3], low[4], low[5]], cap);
   }
-  const over = { add: g.add, ripple() {} };
   if (cap > 0.01) for (const pal of new Set([...path.map(p => SCENES[p.op].pal), ...live.map(p => palette(p.k))])) {
     for (const p of path) if (SCENES[p.op].pal === pal) drawTrail(g, p.op, { x: X(p.x), y: Y(p.y), a: p.a, b: p.b, l: p.l * view.s, i: p.i }, (at - p.t0) / 1000, u);
-    for (const p of live) if (palette(p.k) === pal) draw(p.k.skill ? over : g, p.k, spot(p), Math.max(0, at - p.t0) / 1000, u);
+    for (const p of live) if (palette(p.k) === pal) draw(p.k.skill || flat ? over : g, p.k, spot(p), Math.max(0, at - p.t0) / 1000, u);
     stats.parts += g.count;
     g.flush(pal, v, low, cap);
   }

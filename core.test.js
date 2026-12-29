@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, spend, drain, damage, roll, hits, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace } from './core.js';
+import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -107,6 +107,54 @@ test('書き進む向き: 横書きは右、縦書きは左（行の並び）。
     assert.equal(flowOf(word, old), old, '1字だけでは決めない');
     assert.equal(flowOf([], old), old);
   }
+});
+
+test('太さを選ぶと、その分だけ消費も変わる', () => {
+  const u = newUsage();
+  near(spend(u, 'ball', A4, 0.5, T0, 1.6), 336);
+  near(spend(u, 'marker', A4, 0.5, T0), 420);
+});
+
+test('なぞった所だけ消す: 点の少ない直線も途中で切れ、残りは動かない', () => {
+  const parts = cut(Float32Array.from([0, 0, 0.5, 100, 0, 0.5]), 50, 0, 10);
+  assert.equal(parts.length, 2);
+  assert.ok(Math.abs(parts[0].at(-3) - 39) < 2 && Math.abs(parts[1][0] - 61) < 2, parts.map(p => [p[0], p.at(-3)]).join());
+  assert.equal(parts[0][0], 0); assert.equal(parts[1].at(-3), 100);
+  assert.equal(cut([0, 0, 0.5, 100, 0, 0.5], 50, 30, 10), null);
+  assert.deepEqual(cut([0, 0, 0.5, 5, 0, 0.5], 2, 0, 10), []);
+});
+
+test('投げ縄の内と外', () => {
+  const U = [0, 0, 90, 0, 90, 90, 60, 90, 60, 30, 30, 30, 30, 90, 0, 90]; // 凹んだ囲み
+  assert.ok(inside(U, 15, 60) && inside(U, 75, 60) && inside(U, 45, 15));
+  assert.ok(!inside(U, 45, 60) && !inside(U, 120, 15));
+});
+
+test('図形の補正: 直線・丸・三角・四角だけを直し、字は直さない', () => {
+  let seed = 1; const shake = () => ((seed = seed * 16807 % 2147483647) / 2147483647 - 0.5) * 4;
+  const poly = (...C) => C.flatMap(([x, y], i) => (i ? Array.from({ length: 30 }, (_, j) => { const [a, b] = C[i - 1], t = (j + 1) / 30; return [a + (x - a) * t + shake(), b + (y - b) * t + shake(), 0.5]; }).flat() : [x, y, 0.5]));
+  const round = (rx, ry, turn = 0) => path(t => { const x = rx * Math.cos(t * 6.4), y = ry * Math.sin(t * 6.4); return [200 + x * Math.cos(turn) - y * Math.sin(turn) + shake(), 200 + x * Math.sin(turn) + y * Math.cos(turn) + shake()]; }, 60);
+  const line = shape(poly([10, 10], [200, 16]));
+  assert.equal(line.length, 6); assert.equal(line[1], line[4], '水平にそろう');
+  assert.equal(shape(poly([50, 10], [120, 120], [5, 110], [52, 14])).length / 3, 8, '三角');
+  const box = shape(poly([10, 10], [160, 14], [155, 90], [12, 88], [12, 14]));
+  assert.equal(box.length / 3, 10, '四角'); assert.equal(new Set(box.filter((_, i) => i % 3 === 0)).size, 2, '四角の辺は垂直');
+  const ring = shape(round(60, 56)), r = ring.flatMap((v, i) => (i % 3 ? [] : [Math.hypot(v - 200, ring[i + 1] - 200)]));
+  assert.ok(Math.max(...r) - Math.min(...r) < 6, '丸に近ければ正円');
+  assert.ok(shape(round(90, 40)), 'だ円');
+  for (const [name, p] of [['かぎ形', poly([10, 10], [100, 10], [100, 100])], ['五角形', poly([100, 10], [190, 75], [155, 180], [45, 180], [10, 75], [100, 12])], ['字の1画', poly([10, 10], [40, 12])], ['波線', path(t => [100 + 200 * t, 100 + 20 * Math.sin(t * 20)])], ['点', [5, 5, 0.5]]]) assert.equal(shape(p), null, name);
+  assert.deepEqual(straighten(0, 0, 3, 100), [0, 100]); assert.deepEqual(straighten(0, 0, 50, 100), [50, 100]);
+});
+
+test('バックアップに、用紙・写真・テープ・太さが残る。前の版のバックアップも読める', () => {
+  const pages = [{ id: 'p', tokens: 0, paper: 'dots', bg: 'i', strokes: [{ pen: 'photo', color: '#000', img: 'i', pts: [0, 0, 0, 9, 9, 0] }, { pen: 'tape', color: '#f00', w: 1.6, open: true, pts: [0, 0, 1, 9, 0, 1] }] }];
+  const file = { app: 'token-note', books: [{ id: 'b', title: 'x', pages: ['p'], last: 'p' }], pages, images: [{ id: 'i', data: btoa('jpg') }] }, r = parseBackup(JSON.stringify(file));
+  assert.equal(r.pages[0].paper, 'dots'); assert.equal(r.pages[0].bg, 'i'); assert.equal(r.pages[0].strokes[0].img, 'i'); assert.equal(r.books[0].last, 'p');
+  assert.deepEqual([r.pages[0].strokes[1].w, r.pages[0].strokes[1].open], [1.6, true]);
+  assert.equal(String.fromCharCode(...new Uint8Array(r.images[0].buf)), 'jpg');
+  assert.throws(() => parseBackup(JSON.stringify({ ...file, pages: [{ id: 'p', strokes: [{ pen: 'photo', pts: [0, 0, 0] }] }] })));
+  const old = parseBackup(JSON.stringify({ app: 'token-note', books: [], pages: [{ id: 'p', strokes: [] }] }));
+  assert.equal(old.pages[0].paper, 'grid'); assert.deepEqual(old.images, []);
 });
 
 test('演出用の線の形: 等間隔にならし、書いた順と向きを保つ', () => {

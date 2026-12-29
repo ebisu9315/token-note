@@ -9,16 +9,19 @@ export const PENS = {
   ball: { name: 'ボールペン', mult: 1, base: 2, width: () => 2 },
   fountain: { name: '万年筆', mult: 3, base: 2.25, width: p => 1 + 2.5 * p },
   brush: { name: '筆', mult: 10, base: 7.5, width: p => 1 + 13 * p },
+  marker: { name: '蛍光ペン', mult: 2, base: 15, width: () => 15 },
+  tape: { name: 'テープ', mult: 1, base: 26, width: () => 26 }, // 答えを隠す。触れるとめくれる
 };
+export const PAPERS = { grid: '方眼', ruled: '横罫', dots: 'ドット', plain: '無地' };
 
 export const WINDOWS = { five: 5 * 3600e3, week: 7 * 86400e3 };
 
 // 0.25刻みに丸めると同じ太さが続き、まとめて描けるので再描画が速い
-export const widthOf = (pen, p) => Math.round(PENS[pen].width(p) * 4) / 4;
+export const widthOf = (pen, p, w = 1) => Math.round(PENS[pen].width(p) * w * 4) / 4; // w = 選んだ太さ（中 = 1）
 
 // 1 token = ボールペンで紙の上を1mm
-export const inkCost = (pen, units, p) =>
-  units * MM_PER_UNIT * (PENS[pen].width(p) / PENS[pen].base) * PENS[pen].mult;
+export const inkCost = (pen, units, p, w = 1) =>
+  units * MM_PER_UNIT * (PENS[pen].width(p) * w / PENS[pen].base) * PENS[pen].mult;
 
 export const newUsage = () => ({
   total: 0, mm: 0, extra: 0, dp: 0, byPen: {}, days: {}, // dp = 技の効果で大技ゲージに足した分
@@ -38,9 +41,9 @@ export function roll(u, now) {
     if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0 };
 }
 
-export function spend(u, pen, units, p, now) {
+export function spend(u, pen, units, p, now, w) {
   u.mm += units * MM_PER_UNIT;
-  return drain(u, pen, inkCost(pen, units, p), now);
+  return drain(u, pen, inkCost(pen, units, p, w), now);
 }
 
 // 技のもとのダメージ。これにスキルの威力と編成の効果が掛かる（effects.js の act）。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
@@ -72,6 +75,74 @@ export function hits(pts, x, y, r) {
     if ((ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2 <= r * r) return true;
   }
   return false;
+}
+
+// 点(x,y)から半径r以内だけを消し、残った線の一覧を返す。当たらなければ null
+export function cut(pts, x, y, r) {
+  if (!hits(pts, x, y, r)) return null;
+  const out = [];
+  let run = [];
+  const end = () => { if (run.length > 3) out.push(Float32Array.from(run)); run = []; }; // 1点だけの切れ端は残さない
+  const put = (X, Y, p) => { if ((X - x) ** 2 + (Y - y) ** 2 > r * r) run.push(X, Y, p); else end(); };
+  put(pts[0], pts[1], pts[2]);
+  for (let i = 3; i < pts.length; i += 3) {
+    const a = pts.slice(i - 3, i), b = pts.slice(i, i + 3);
+    const n = hits([...a, ...b], x, y, r) ? Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1.5) || 1 : 1; // 当たった区間だけ細かく分ける
+    for (let j = 1; j <= n; j++) put(...a.map((v, k) => v + (b[k] - v) * j / n));
+  }
+  end();
+  return out;
+}
+
+// 点(x,y)が、[x, y, ...] の並びで囲んだ中にあるか
+export function inside(loop, x, y) {
+  let on = false;
+  for (let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2) {
+    if (loop[i + 1] > y !== loop[j + 1] > y && x < (loop[j] - loop[i]) * (y - loop[i + 1]) / (loop[j + 1] - loop[i + 1]) + loop[i]) on = !on;
+  }
+  return on;
+}
+
+// ---------- 図形の補正 ----------
+// 水平・垂直に近い線は、ぴったりにする。終わりの点を返す
+export function straighten(x0, y0, x, y) {
+  const dx = Math.abs(x - x0), dy = Math.abs(y - y0);
+  return dy < dx * 0.07 ? [x, y0] : dx < dy * 0.07 ? [x0, y] : [x, y];
+}
+// 折れ線の角だけを残す（Ramer–Douglas–Peucker）
+function corners(P, eps) {
+  const a = P[0], b = P[P.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  let far = 0, at = 0;
+  P.forEach((p, i) => { const d = Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / l; if (d > far) { far = d; at = i; } });
+  return far > eps ? [...corners(P.slice(0, at + 1), eps).slice(0, -1), ...corners(P.slice(at), eps)] : [a, b];
+}
+// 書いた線を、直線・丸・三角・四角に直した点の並びを返す。どれでもなければ null
+export function shape(pts) {
+  const P = [];
+  let len = 0, press = 0;
+  for (let i = 0; i < pts.length; i += 3) {
+    if (i) len += Math.hypot(pts[i] - pts[i - 3], pts[i + 1] - pts[i - 2]);
+    P.push([pts[i], pts[i + 1]]); press += pts[i + 2] * 3 / pts.length;
+  }
+  const flat = list => list.flatMap(([x, y]) => [x, y, press]), [a, b] = [P[0], P[P.length - 1]], gap = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < 50) return null; // 文字の一部（約13mm未満）は直さない
+  if (gap > len * 0.9) return corners(P, Math.max(3, gap * 0.05)).length === 2 ? flat([a, straighten(...a, ...b)]) : null;
+  if (gap > len * 0.2 || len < 100) return null;
+  const [x0, x1, y0, y1] = [0, 0, 1, 1].map((k, i) => (i % 2 ? Math.max : Math.min)(...P.map(p => p[k]))), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  let rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+  if (Math.min(rx, ry) < 6) return null;
+  if (P.reduce((s, [x, y]) => s + Math.abs(Math.hypot((x - cx) / rx, (y - cy) / ry) - 1), 0) / P.length < 0.09) {
+    if (Math.abs(rx - ry) < Math.max(rx, ry) * 0.15) rx = ry = (rx + ry) / 2;
+    return flat(Array.from({ length: 65 }, (_, i) => [cx + rx * Math.cos(i / 32 * Math.PI), cy + ry * Math.sin(i / 32 * Math.PI)]));
+  }
+  // 中心からいちばん遠い点は必ず角。そこと、そこからいちばん遠い点で2つに分けて角を探す
+  const away = (x, y) => P.reduce((m, p, i) => (Math.hypot(p[0] - x, p[1] - y) > Math.hypot(P[m][0] - x, P[m][1] - y) ? i : m), 0);
+  const s = away(cx, cy), Q = [...P.slice(s), ...P.slice(0, s + 1)], t = Q.reduce((m, p, i) => (Math.hypot(p[0] - Q[0][0], p[1] - Q[0][1]) > Math.hypot(Q[m][0] - Q[0][0], Q[m][1] - Q[0][1]) ? i : m), 0), eps = Math.hypot(rx, ry) * 0.16;
+  let C = [...corners(Q.slice(0, t + 1), eps).slice(0, -1), ...corners(Q.slice(t), eps).slice(0, -1)];
+  if (C.length !== 3 && C.length !== 4) return null;
+  const upright = C.length === 4 && C.every((p, i) => { const q = C[(i + 1) % 4], dx = Math.abs(q[0] - p[0]), dy = Math.abs(q[1] - p[1]); return Math.min(dx, dy) < Math.max(dx, dy) * 0.25; });
+  if (upright) C = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  return flat([...C, C[0]].flatMap(p => [p, p])); // 角は点を重ねる。重ねないと、線をなめらかにするときに丸まる
 }
 
 // ぐちゃぐちゃ書きなら、塗りつぶしたとみなす半径を返す。違えば0
@@ -135,17 +206,22 @@ export function parseBackup(text) {
   const pages = d.pages.map(p => {
     if (typeof p?.id !== 'string' || !Array.isArray(p.strokes)) bad();
     return {
-      id: p.id, tokens: num(p.tokens),
+      id: p.id, tokens: num(p.tokens), paper: Object.hasOwn(PAPERS, p.paper) ? p.paper : 'grid', ...(typeof p.bg === 'string' && { bg: p.bg }),
       strokes: p.strokes.map(s => {
-        if (!Object.hasOwn(PENS, s?.pen) || !Array.isArray(s.pts) || !s.pts.length || s.pts.length % 3 || !s.pts.every(Number.isFinite)) bad();
-        return { pen: s.pen, color: String(s.color), pts: Float32Array.from(s.pts) };
+        const photo = s?.pen === 'photo' && typeof s.img === 'string' && s.pts?.length === 6;
+        if (!(photo || Object.hasOwn(PENS, s?.pen)) || !Array.isArray(s.pts) || !s.pts.length || s.pts.length % 3 || !s.pts.every(Number.isFinite)) bad();
+        return { pen: s.pen, color: String(s.color), pts: Float32Array.from(s.pts), ...(photo ? { img: s.img } : s.w > 0 && s.w < 100 && { w: s.w }), ...(s.open === true && { open: true }) };
       }),
     };
+  });
+  const images = (Array.isArray(d.images) ? d.images : []).map(i => { // 写真とPDFの絵
+    if (typeof i?.id !== 'string' || typeof i.data !== 'string') bad();
+    return { id: i.id, buf: Uint8Array.from(atob(i.data), c => c.charCodeAt(0)).buffer };
   });
   const ids = new Set(pages.map(p => p.id));
   const books = d.books.map(b => {
     if (typeof b?.id !== 'string' || !Array.isArray(b.pages) || !b.pages.length || !b.pages.every(i => ids.has(i))) bad();
-    return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages };
+    return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages, ...(b.pages.includes(b.last) && { last: b.last }) };
   });
   const u = d.usage, usage = newUsage();
   if (u && typeof u === 'object') {
@@ -157,7 +233,7 @@ export function parseBackup(text) {
       usage.max[k] = num(u.max?.[k]) || usage.max[k];
     }
   }
-  return { books, pages, usage };
+  return { books, pages, images, usage };
 }
 
 // 演出が書いた線をなぞるための形。[x, y] の並びの終わり max 分を、等間隔の n 点にならす

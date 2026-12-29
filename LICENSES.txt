@@ -1,3 +1,6 @@
+PDF の読み込みに pdf.js（Mozilla、Apache License 2.0）を使っています。条文は pdfjs-5.7.284/LICENSE と、fonts・cmaps・wasm の中にあります。
+https://github.com/mozilla/pdf.js
+
 演出の素材 vfx.png と斬撃シェーダーの考え方は、次の公開リポジトリを使っています。
 
 == effekseer-vfx-skill (textures in vfx.png) ==
