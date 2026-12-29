@@ -101,9 +101,9 @@
   #buffs b { width:20px; text-align:center; color:#16181d; background:var(--fx,#e6e8ee); } #buffs small { font-size:12px; color:var(--bar-dim); } #buffs small:empty { display:none; }
   @keyframes gain { from { transform:scale(1.7); opacity:0; } }
   @media (prefers-reduced-motion:reduce) { #buffs i { animation:none; } }
-  /* コンボ（combo.js）。紙の右上に単体で出す。書いた線の後ろ */
-  @font-face { font-family:Combo; src:url(combo.woff2) format("woff2"); }
-  #stage #combo { inset:0 0 auto auto; pointer-events:none; transition:opacity 250ms; }
+  /* コンボ（combo.js）。空いた所へ自分で動く（app.js の seat）。書いた線の後ろ */
+  @font-face { font-family:Combo; src:url(combo.woff2) format("woff2"); } @font-face { font-family:Hit; src:url(hit.woff2) format("woff2"); }
+  #stage #combo { inset:0 0 auto auto; pointer-events:none; transition:opacity 250ms,transform 450ms cubic-bezier(.3,.7,.2,1); }
   [data-fx=ops] #hudText, [data-fx=ink] #hudText { font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif; }
   [data-fx=arcade] { --fx:#ffd02e; } [data-fx=arcade] #hudText { font-family:var(--pop); font-weight:800; }
   [data-fx=term] { --fx:#e8a27c; } [data-fx=term] #hudLine { color:var(--fx); }
@@ -215,7 +215,7 @@
   dl hr { grid-column:1/-1; width:100%; border:0; border-top:1px solid var(--line); }
   #cols { display:grid; grid-template-columns:1fr 1fr; gap:var(--s4) var(--s6); align-items:start; }
   #settings select { font:inherit; color:inherit; min-width:0; min-height:44px; padding:0 var(--s3); border:1px solid var(--edge); border-radius:10px; background:#fff; }
-  #fxTry { width:100%; }
+  #fxTry { width:100%; } #about { display:block; margin-top:var(--s4); font-size:12px; line-height:18px; color:var(--dim); }
   #settings label { display:flex; justify-content:space-between; align-items:center; gap:var(--s3); min-height:44px; margin-bottom:var(--s2); }
   #settings input[type=number] { font:inherit; width:9em; min-height:44px; text-align:right; border:1px solid var(--edge); border-radius:10px; padding:0 var(--s3); }
   #settings input[type=range] { width:9em; height:44px; accent-color:var(--focus); }
@@ -372,6 +372,7 @@
     <button class="line" id="resetWindows">制限をリセット</button>
     <button class="solid" id="closeStats">閉じる</button>
   </div>
+  <small id="about">個人が作った非公式のファン作品です。『アークナイツ』の権利者とは関係ありません。ノートはこの端末の中だけに保存し、どこにも送りません。</small>
 </dialog>
 <script type="module" src="app.js"></script>
 </body>

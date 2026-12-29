@@ -1,4 +1,4 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, parseBackup, onBeat } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
@@ -323,7 +323,13 @@ function penRest() {
   idleTimer = setTimeout(() => { fx.rest(); ready = false; waiting.splice(0).forEach(f => f()); drawHud(); }, 700);
 }
 let ready = false; // 大きな演出がたまっている
-const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, lastY < innerHeight * 0.55);
+const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, bandLow());
+// 大技の帯は、上（380〜540あたり）か下の端に出る。書いた所の反対側に。ただし、ダメージの出る数字は隠さない
+function bandLow() {
+  if (!spot || !run.start) return lastY < innerHeight * 0.55;
+  const y = rect.top + spot[1] + combo.height() * 0.65; // 数字の真ん中
+  return y < innerHeight - 250 && (lastY < innerHeight * 0.55 || y > 300);
+}
 
 let cur = null;        // 書いている途中の線（kind: 'ink'）、または消しゴム（'erase'）、投げ縄（'loop' 'drag'）の動き
 const writing = () => cur?.kind === 'ink';
@@ -847,7 +853,7 @@ let run = newRun();
 try { // 別のアプリを見ている間に iPad がこのアプリを閉じても、猶予が残っていればコンボを続ける
   const c = JSON.parse(localStorage.combo);
   if (c.run.start) thaw(c.board);
-  if (c.run.start && Date.now() - c.run.last < life(board, fx.members()) * 1000) run = { ...run, ...c.run }; else reset();
+  if (c.run.start && Date.now() - c.run.last < life(board, fx.members()) * 1000) { run = { ...run, ...c.run }; combo.reset(run.tokens); } else reset();
 } catch { reset(); }
 let shown = usage.total, beatTimer = 0;
 const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), chips());
@@ -910,15 +916,28 @@ function glow(at) {
   }
   if (on) glowing = requestAnimationFrame(glow);
 }
+// コンボの数字の置き場所。右端と上端で持つ（桁は左へ増える）
+let spot = null, spotAt = 0;
+function settle(box, now) {
+  // 数字そのものは字に重ねない。上の赤いダメージは一瞬なので、ほかに空きがなければ字の後ろに出してよい
+  const top = combo.above(), body = (x, y, w, h) => fx.cover(x, y + top, w, h - top), crowd = (...r) => { const b = body(...r); return b ? 0.2 + b : fx.cover(...r) * 0.05; };
+  const w = Math.max(combo.width(), 180) + 30, h = combo.height(), at = [(spot?.[0] ?? W) - w, spot?.[1] ?? 0], pen = fx.nib();
+  if (box.hidden || now - spotAt > 1200) {
+    const [x, y] = seat(crowd, W, H, w, h, at, pen);
+    if (!spot || x !== at[0] || y !== at[1]) { spot = [x + w, y]; spotAt = now; box.style.transform = `translate(${x + w - W}px,${y}px)`; at[0] = x; at[1] = y; }
+  }
+  const near = writing() && pen.x > at[0] - 60 && pen.x < at[0] + w + 60 && pen.y > at[1] - 60 && pen.y < at[1] + h + 60;
+  box.style.opacity = near || body(...at, w, h) ? 0.3 : 1; // どこも空いていなければ、重ねて薄くする
+}
 function paint() {
   const now = Date.now(), team = fx.members(), all = life(board, team), rest = writing() ? 1 : 1 - (now - run.last) / 1000 / all;
   if (run.start && rest <= 0) { toast(`コンボ終了 ${fmt(run.tokens)} tokens`); run = newRun(); reset(); combo.reset(); }
   const box = $('combo');
-  box.hidden = !run.start || fx.current() === 'off';
-  if (!box.hidden && W) {
+  if (!run.start || fx.current() === 'off') box.hidden = true;
+  else if (W) {
+    settle(box, now);
+    box.hidden = false;
     combo.show(run.tokens, rest, fx.tint(), now, 1 - grace(board, team) / all);
-    const w = combo.width() + 30, h = combo.height();
-    box.style.opacity = fx.busy((W - w - view.x) / view.s, -view.y / view.s, (W - view.x) / view.s, (h - view.y) / view.s) ? 0.3 : 1; // 字と重なったら薄くする
     const say = `コンボ ${fmt(run.tokens)}`; if (box.getAttribute('aria-label') !== say) box.setAttribute('aria-label', say);
   }
   text($('totalNum'), fmt(shown));
@@ -977,4 +996,5 @@ paint();
 navigator.storage?.persist?.();
 // 端末に保存して通信なしで開く。PCで開発する間（localhost）は、直した分がすぐ出るよう使わない
 if (!['localhost', '127.0.0.1'].includes(location.hostname)) addEventListener('load', () => navigator.serviceWorker?.register('sw.js').catch(e => console.error('端末への保存に失敗しました', e)));
-await guard(listBooks);
+// guard に入れない。入れると、一覧を読み終えるまでの1〜2秒に押した「作る」が無視される
+await listBooks().catch(e => { console.error(e); toast('ノートを読み込めませんでした。アプリを開き直してください'); });

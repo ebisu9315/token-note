@@ -74,13 +74,15 @@ function mark(x0, y0, x1, y1) {
   for (let i = 0; i <= n; i++) map[clamp(Math.floor((y0 + (y1 - y0) * i / n) / CELL), 0, GH - 1) * GW + clamp(Math.floor((x0 + (x1 - x0) * i / n) / CELL), 0, GW - 1)] = 255;
   mapped = false;
 }
-// 四角の中に、書いた線かペンがあるか（ページ座標）
-export function busy(x0, y0, x1, y1) {
-  if (g?.ready) remap();
-  if (writing && pen && pen.x > x0 - 60 && pen.x < x1 + 60 && pen.y > y0 - 60 && pen.y < y1 + 60) return true;
-  for (let v = Math.max(0, Math.floor(y0 / CELL)); v <= y1 / CELL && v < GH; v++) for (let u = Math.max(0, Math.floor(x0 / CELL)); u <= x1 / CELL && u < GW; u++) if (map[v * GW + u]) return true;
-  return false;
+// 画面の四角のうち、書いた線や印刷の字がある割合（0〜1）
+export function cover(x, y, w, h) {
+  remap();
+  const at = (p, o) => Math.floor((p - o) / view.s / CELL), u0 = at(x, view.x), u1 = at(x + w, view.x), v0 = at(y, view.y), v1 = at(y + h, view.y);
+  let n = 0;
+  for (let v = Math.max(0, v0); v <= v1 && v < GH; v++) for (let u = Math.max(0, u0); u <= u1 && u < GW; u++) if (map[v * GW + u]) n++;
+  return n / (u1 - u0 + 1) / (v1 - v0 + 1);
 }
+export const nib = () => pen && { x: pen.x * view.s + view.x, y: pen.y * view.s + view.y, flow }; // 最後にペンがあった所（画面の座標）
 // いま出ている技の、紙の上でも読める濃い色
 export const tint = () => (theme === 'ops' ? now && SCENES[now.op].pal : REST[theme]?.pal) ?? ['#2f66e0', '#6c9bff', '#cfdcff'];
 function remap() {
@@ -89,7 +91,7 @@ function remap() {
     for (const { pts } of fresh) for (let i = 0; i < pts.length; i += 3) { const j = i ? i - 3 : i; mark(pts[j], pts[j + 1], pts[i], pts[i + 1]); }
     fresh = null; mapped = false;
   }
-  if (!mapped) { g.mask(map, GW, GH); mapped = true; }
+  if (!mapped && g?.ready) { g.mask(map, GW, GH); mapped = true; }
 }
 // ペンより先（書き進む側）で、いちばん空いた所を探す。後ろは狙わない。dir（線を払った向き）があれば、なるべくその先。右手で隠れやすい右下は後回し
 // shortcut: 右利きの想定。左利きで使うなら hand の向きを反転できるようにする

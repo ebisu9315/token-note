@@ -57,10 +57,12 @@ SOFTWARE.
 https://github.com/Calinou/kenney-particle-pack
 CC0 1.0 (public domain)
 
-== Saira Stencil One (combo.woff2, 使う字だけに絞ったもの) ==
-https://github.com/google/fonts/tree/main/ofl/sairastencilone
+== Chakra Petch Bold (combo.woff2) と League Spartan (hit.woff2)。どちらも使う字だけに絞ったもの ==
+https://github.com/google/fonts/tree/main/ofl/chakrapetch
+https://github.com/google/fonts/tree/main/ofl/leaguespartan
 
-Copyright 2019 The Saira Stencil Project Authors (https://github.com/Omnibus-Type/Saira/SairaStencil)
+Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
+Copyright 2020 The League Spartan Project Authors (https://github.com/theleagueof/league-spartan)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

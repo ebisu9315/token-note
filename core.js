@@ -251,6 +251,28 @@ export function resample(pts, max, n) {
   while (out.length < n) out.push(out[out.length - 1]);
   return out.reverse();
 }
+// コンボの数字を置く所（画面の座標、左上）。いまの at が字にもペンにもかからなければ動かさない。かかるなら、空いていて、しばらく書きに来ない所を探す
+// cover(x, y, w, h) = 字のある割合、pen = { x, y, flow }（flow = 書き進む向き）
+// shortcut: 手が右下にある想定（右利き）。左利きで使うなら hand の左右を反転できるようにする
+export function seat(cover, W, H, w, h, at, pen) {
+  const gap = (x, y) => (pen ? Math.hypot(Math.max(0, x - pen.x, pen.x - x - w), Math.max(0, y - pen.y, pen.y - y - h)) : Infinity);
+  at = [Math.max(0, Math.min(W - w, at[0])), Math.max(0, Math.min(H - h, at[1]))]; // 桁が増えたり、画面が回ったりしたら内側へ
+  if (!cover(...at, w, h) && gap(...at) > 90) return at;
+  const cost = (x, y) => {
+    const c = cover(x, y, w, h);
+    let n = (c && 3 + c * 30) + Math.max(0, 1 - gap(x, y) / 160) * 6 + 0.8 * Math.hypot(x - at[0], y - at[1]) / Math.hypot(W, H);
+    if (!pen) return n;
+    const ahead = pen.flow > 0 ? x + w > pen.x : x < pen.x, below = y + h - pen.y;
+    if (ahead && y < pen.y + 110 && y + h > pen.y - 60) n += 1.5;                       // これから書く行
+    if (below > 0) n += Math.max(0, 1 - Math.max(0, y - pen.y) / 600) * 1.2;            // そのうち書きに来る下の行
+    if (x + w > pen.x && x < pen.x + 380 && below > 0 && y < pen.y + 420) n += 1;       // hand: 手に隠れる
+    return n;
+  };
+  const steps = (max, n) => Array.from({ length: n + 1 }, (_, i) => Math.max(0, max) * i / n), xs = steps(W - w, Math.ceil(Math.max(1, W - w) / 40)), ys = steps(H - h, Math.ceil(Math.max(1, H - h) / 40));
+  let best = at, low = cost(...at) - 1; // 少しましなだけなら動かない
+  for (const y of ys) for (const x of xs) { const n = cost(x, y); if (n < low) { low = n; best = [x, y]; } }
+  return best;
+}
 // 書き進む向き。marks = 直前の線 [中心x, 中心y, 大きさ]（古い順）。右へ進めば 1、左へ進めば -1。縦書きは行が右から左へ並ぶので -1。はっきりしなければ old のまま
 export function flowOf(marks, old) {
   const z = marks.map(m => m[2]).sort((a, b) => a - b)[marks.length >> 1];

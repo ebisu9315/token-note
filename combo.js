@@ -4,19 +4,20 @@ import { onBeat } from './core.js';
 
 const box = document.getElementById('combo'), c = box.getContext('2d');
 const still = matchMedia('(prefers-reduced-motion:reduce)');
-const EM = 72, TOP = 62, SKEW = -0.16, CHARS = [...'0123456789,+COMB'];
+const EM = 72, TOP = 112, CHARS = [...'0123456789,COMB'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), out = t => 1 - (1 - t) ** 3, rnd = (a, b) => a + Math.random() * (b - a);
-const HIT = { small: [34, 0.3, 0.14, 12], wide: [42, 0.45, 0.24, 28], grand: [54, 0.9, 0.36, 50] }; // 「+300」の大きさ、書いた分に場所をゆずるまでの秒、はね方、火花の数
-const BEAT = 120, STAY = 0.75; // 書いた分を足す間隔（ミリ秒）。毎コマ足すと、回りっぱなしで読めない。STAY = 「+34」を残す秒
+// 赤いダメージ: 数字の高さ、出た瞬間の倍率、消えるまでの秒、合計のはね方、火花の数
+const HIT = { write: [20, 1.5, 0.8, 0, 0], small: [28, 1.7, 1, 0.14, 12], wide: [36, 1.9, 1.15, 0.24, 28], grand: [48, 1.9, 1.5, 0.36, 50] };
+const BEAT = 120, LONG = 400; // 書いた分を合計に足す間隔と、線を切らずに書き続けたときに赤い数字を出す間隔（ミリ秒）
 
 let pal = null, art = {}, spare = {}, wide = {}, next = null, todo = 0, cap = 0, D = 1, W = 0, H = 0, unit = 1;
 const ghost = document.createElement('canvas'), gc = ghost.getContext('2d');
-let goal = 0, rest = 1, bar = 1, extra = 0, stock = 0, places = [], chip = null, gone = null, carry = 0, spin = 1, bits = [], wave = null, punch = 0, sheen = 1, big = 1, toldAt = 0, frame = 0, before = 0;
+let goal = 0, rest = 1, bar = 1, extra = 0, stock = 0, places = [], pops = [], red = {}, poppedAt = 0, label = 1, carry = 0, spin = 1, bits = [], wave = null, punch = 0, sheen = 1, big = 1, toldAt = 0, frame = 0, before = 0;
 
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mix = (a, b, k) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * k))})`; };
 
-// 1文字につき2枚。ふち = 白い縁取りと濃い輪郭、面 = 金属のような段のある塗りと、上のふちの光
+// 1文字につき2枚。白い縁取りと、面 = 本家の画面のような平らな濃い字に、足もとだけその人の色
 // 色が変わるときは、裏の1組に数文字ずつ描いてから、いっせいに入れ替える
 function paintGlyphs(pal, chars) {
   const pad = 14, size = EM * 1.3 * unit * D; // 1.3 = いちばん大きくなったときもぼけない細かさ
@@ -31,17 +32,10 @@ function paintGlyphs(pal, chars) {
       const g = e.getContext('2d'), put = (how, dx = 0, dy = 0) => g[how](ch, pad + dx, pad + cap + dy);
       g.scale(k, k); g.font = `${EM}px Combo`; g.lineJoin = 'round';
       if (!layer) {
-        g.strokeStyle = '#fff'; g.lineWidth = 13; put('strokeText');
-        g.strokeStyle = mix(pal[0], '#0b0f1c', 0.62); g.lineWidth = 6; put('strokeText'); put('strokeText', 0, 2);
+        g.strokeStyle = '#fff'; g.lineWidth = 11; put('strokeText');
       } else {
-        const f = g.createLinearGradient(0, pad, 0, pad + cap);
-        for (const [at, col] of [[0, mix(pal[2], '#ffffff', 0.55)], [0.3, pal[2]], [0.5, pal[1]], [0.52, mix(pal[0], '#0b0f1c', 0.12)], [0.8, pal[0]], [1, pal[1]]]) f.addColorStop(at, col);
-        g.fillStyle = f; put('fillText');
-        g.globalCompositeOperation = 'source-atop'; // 上のふちだけを光らせる
-        g.strokeStyle = '#ffffffd9'; g.lineWidth = 2.4; put('strokeText', 0, 0.6);
-        const s = g.createLinearGradient(0, pad + cap * 0.45, 0, pad + cap);
-        s.addColorStop(0, '#0000'); s.addColorStop(1, mix(pal[0], '#0b0f1c', 0.5).replace('rgb', 'rgba').replace(')', ',.55)'));
-        g.strokeStyle = s; g.lineWidth = 2.4; put('strokeText', 0, 0.6);
+        g.fillStyle = mix(pal[0], '#0b0f1c', 0.72); put('fillText');
+        g.globalCompositeOperation = 'source-atop'; g.fillStyle = mix(pal[1], pal[0], 0.3); g.fillRect(0, pad + cap * 0.76, w, h);
       }
       return { e, w, h, pad };
     });
@@ -61,10 +55,34 @@ function layout() { // 右から n 桁目の左端。桁が増えても、いま
   let x = 0; const d = digitW();
   return places.map((p, i) => { if (i && i % 3 === 0) { x -= wide[','] * p.in; p.comma = x; } x -= d * p.in; return x; });
 }
+// 赤いダメージの字。濃い影を右下に少し。白いふちは、演出の上でも読めるように細く
+function paintRed() {
+  const pad = 8, tall = 48 * 1.2, k = unit * D; // tall = 絵にしておく高さ。いちばん大きい大技でもぼけない
+  c.font = '100px Hit';
+  const px = tall / c.measureText('0').actualBoundingBoxAscent * 100;
+  for (const ch of '0123456789') {
+    c.font = `${px}px Hit`;
+    const e = red[ch]?.e ?? document.createElement('canvas'), w = c.measureText(ch).width;
+    e.width = Math.ceil((w + pad * 2) * k); e.height = Math.ceil((tall + pad * 2) * k);
+    const g = e.getContext('2d'); g.scale(k, k); g.font = c.font; g.lineJoin = 'round';
+    g.strokeStyle = '#ffffffe6'; g.lineWidth = 6; g.strokeText(ch, pad, pad + tall);
+    g.fillStyle = '#5a0d06b3'; g.fillText(ch, pad + 1.6, pad + tall + 1.8);
+    g.fillStyle = '#e2331d'; g.fillText(ch, pad, pad + tall);
+    red[ch] = { e, w, pad, tall };
+  }
+}
+// 1つぶん。大きく出てすぐ縮み、少し止まってから、昇りながら消える
+function damage(p) {
+  const [tall, from, life] = HIT[p.kind], k = p.t / life, a = red[0], z = tall / a.tall * (1 + (from - 1) * (1 - out(Math.min(1, p.t / 0.11))));
+  let x = p.x - p.sum * z / 2;
+  const y = -cap * big - 16 - tall / 2 + p.y - 24 * out(k);
+  c.globalAlpha = Math.min(1, p.t / 0.04) * Math.min(1, (1 - k) / 0.35);
+  for (const ch of p.s) { const g = red[ch]; c.drawImage(g.e, x - g.pad * z, y - (g.tall / 2 + g.pad) * z, (g.w + g.pad * 2) * z, (g.tall + g.pad * 2) * z); x += g.w * z; }
+}
 // 数字の輪。1桁ごとに、いまの数字が上へ抜けて次の数字が下から入る
-function wheels(xs, dt) {
+function wheels(layer, xs, dt) {
   const step = cap * 1.32, d = digitW();
-  for (const layer of [0, 1]) places.forEach((p, i) => {
+  places.forEach((p, i) => {
     if (p.in < 0.02) return;
     const blur = Math.min(1, p.speed * dt), n = blur > 0.3 ? 3 : 1, hop = p.pop * 7;
     for (let k = 0; k < n; k++) {
@@ -75,9 +93,9 @@ function wheels(xs, dt) {
   });
   c.globalAlpha = 1;
 }
-function mask(w) { // 輪の上下をなめらかに隠す
+function mask(w, ends = [[-cap - 9, -cap - 20], [8, 19]]) { // 輪の上下をなめらかに隠す
   c.globalCompositeOperation = 'destination-out';
-  for (const [a, b] of [[-cap - 9, -cap - 20], [8, 19]]) {
+  for (const [a, b] of ends) {
     const g = c.createLinearGradient(0, a, 0, b); g.addColorStop(0, '#0000'); g.addColorStop(0.6, '#000');
     c.fillStyle = g; c.fillRect(-w - 40, a < 0 ? b - cap * 3 : a, w + 80, Math.abs(b - a) + cap * 3);
   }
@@ -92,7 +110,8 @@ function spark(w, n, force) { // 技なら中心から四方へ、書いた分�
 }
 const wake = () => { if (!frame && !box.hidden) { before = 0; frame = requestAnimationFrame(step); } };
 export const width = () => (places.length ? -Math.min(...layout()) * big : 0) * unit;
-export const height = () => (TOP + (cap + 30) * big) * unit;
+export const above = () => (TOP - 14) * unit; // 上のほうの、赤いダメージが一瞬だけ出る高さ
+export const height = () => (TOP + (cap + 30) * 1.25) * unit; // いちばん大きくなったときの高さ
 
 function step(at) { frame = 0; if (!art[0] || box.hidden) return; if (onBeat(at)) draw(at); else frame = requestAnimationFrame(step); }
 function draw(at) {
@@ -127,26 +146,18 @@ function draw(at) {
   base();
   const top = -cap, z = big;
   c.translate(0, top); c.scale(z, z); c.translate(0, -top); // 右上を止めて大きくする
-  c.transform(1, 0, SKEW, 1, 0, 0);
   const grow = 1 + punch; c.translate(-w * 0.2, -cap / 2); c.scale(grow, grow); c.translate(w * 0.2, cap / 2);
-  wheels(xs, dt); mask(w);
-  for (const layer of [0, 1]) for (const p of places) if (p.comma) { c.globalAlpha = p.in; glyph(',', layer, p.comma, 0); }
-  c.globalAlpha = 1;
+  const commas = layer => { for (const p of places) if (p.comma) { c.globalAlpha = p.in; glyph(',', layer, p.comma, 0); } c.globalAlpha = 1; };
+  wheels(1, xs, dt); mask(w); commas(1);
   c.globalCompositeOperation = 'source-atop';
-  if (punch > 0.08) { c.fillStyle = `rgba(255,255,255,${Math.min(0.6, (punch - 0.08) * 4)})`; c.fillRect(-w - 40, -cap - 30, w + 80, cap + 60); } // 当たった瞬間の白
-  if (sheen < 1) { const x = -w - 60 + (w + 120) * out(sheen), g = c.createLinearGradient(x - 26, 0, x + 26, 0); g.addColorStop(0, '#fff0'); g.addColorStop(0.5, '#fffffff2'); g.addColorStop(1, '#fff0'); c.fillStyle = g; c.fillRect(x - 26, -cap - 20, 52, cap + 40); }
-  c.globalCompositeOperation = 'source-over';
-  // 猶予の線。数字と同じ塗り、同じ幅。右から左へ減る
-  const y = 15, L = Math.max(0, w * bar), slab = (x, yy, ww, hh, col) => { c.fillStyle = col; c.beginPath(); c.roundRect(x, yy, Math.max(0, ww), hh, hh / 2); c.fill(); };
-  slab(-w - 5, y - 5, w + 10, 17, '#ffffffd9'); slab(-w, y + 2, w, 3, mix(pal[0], '#ffffff', 0.62));
-  if (L > 1) {
-    slab(-w - 1.5, y - 1.5, L + 3, 10, mix(pal[0], '#0b0f1c', 0.62));
-    const g = c.createLinearGradient(0, y, 0, y + 7); g.addColorStop(0, pal[2]); g.addColorStop(0.5, pal[1]); g.addColorStop(0.55, pal[0]); g.addColorStop(1, pal[1]);
-    slab(-w, y, L, 7, g);
-    const S = Math.min(L, w * stock); // 左端の白い部分が予備時間。猶予を使い切ってから減る
-    if (S > 3) { slab(-w + 1, y + 1, S - 2, 5, '#ffffffd9'); if (S < L) slab(-w + S - 1, y - 3, 3, 13, mix(pal[0], '#0b0f1c', 0.62)); }
-    if (L > 12) slab(-w + L - 9, y + 1, 8, 5, '#fff');
-  }
+  if (punch > 0.08) { c.globalAlpha = Math.min(1, (punch - 0.08) * 5); c.fillStyle = pal[1]; c.fillRect(-w - 40, -cap - 30, w + 80, cap + 60); c.globalAlpha = 1; } // 当たった瞬間は、字がその人の色に光る
+  if (sheen < 1) { const x = -w - 60 + (w + 120) * out(sheen), g = c.createLinearGradient(x - 26, 0, x + 26, 0); g.addColorStop(0, `${pal[1]}00`); g.addColorStop(0.5, pal[1]); g.addColorStop(1, `${pal[1]}00`); c.fillStyle = g; c.fillRect(x - 26, -cap - 20, 52, cap + 40); }
+  c.globalCompositeOperation = 'destination-over'; // 光は字の面だけに当てる。白い縁取りはそのあとで敷く
+  wheels(0, xs, dt); commas(0); mask(w, [[-cap - 9, -cap - 20]]);
+  // 猶予の線。数字と同じ幅、その人の色。右から左へ減る。左端まで塗りつぶし、予備時間は仕切りだけで示す
+  const y = 13, L = Math.max(0, w * bar), S = w * stock, dark = mix(pal[0], '#0b0f1c', 0.72), slab = (x, yy, ww, hh, col) => { c.fillStyle = col; c.fillRect(x, yy, ww, hh); };
+  slab(-w - 4, y - 3, w + 8, 14, '#ffffffe6'); slab(-w - 1, y, w + 2, 8, dark); slab(-w, y + 1, L, 6, pal[1]);
+  if (S > 3 && S < L - 2) slab(-w + S - 1, y - 2, 2.5, 12, dark);
 
   // 数字の後ろ: 残像、光の筋、火花
   c.globalCompositeOperation = 'destination-over';
@@ -164,24 +175,19 @@ function draw(at) {
     for (const [yy, m] of [[-cap * 0.98, 0.8], [-cap * 0.02, 1]]) { c.beginPath(); c.moveTo(-w / 2 - long * m, yy); c.quadraticCurveTo(-w / 2, yy - thin, -w / 2 + long * m, yy); c.quadraticCurveTo(-w / 2, yy + thin, -w / 2 - long * m, yy); c.fill(); }
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = fade * fade * 0.45;
     const g = 1 + 0.32 * k * wave.z, ox = box.width - (30 + w * z * 0.4) * D * unit, oy = (TOP + cap * 0.5) * D * unit;
-    c.translate(ox, oy); c.scale(g, g); const gh = Math.min(box.height, (TOP + cap * z + 6) * D * unit); c.drawImage(ghost, 0, 0, box.width, gh, -ox, -oy, box.width, gh);
+    c.translate(ox, oy); c.scale(g, g); const y0 = (TOP - 8) * D * unit, gh = Math.min(box.height, (TOP + cap * z + 6) * D * unit) - y0; c.drawImage(ghost, 0, y0, box.width, gh, -ox, y0 - oy, box.width, gh); // 赤い数字は写さない
   }
   c.globalCompositeOperation = 'source-over';
   c.globalAlpha = 1;
 
-  // 上の段。書いた分は1つの「+34」に積み上げる。技のダメージは割り込んで大きく出す。古いものは上へ抜ける
-  base(); c.transform(1, 0, SKEW, 1, 0, 0);
-  const row = -cap - 20, say = (p, x, y, z) => line(`+${Math.round(p.n).toLocaleString('ja-JP')}`, x, y, z, 1);
-  if (chip) {
-    chip.t += dt; chip.kick *= Math.exp(-dt * 14);
-    if (chip.t > STAY + (chip.kind ? 0.3 : 0)) drop();
-  }
-  if (gone && (gone.t += dt / 0.12) >= 1) gone = null;
-  if (gone) { c.globalAlpha = 1 - gone.t; say(gone, 4, row - 16 * gone.t, gone.z * (1 - gone.t * 0.2)); }
-  if (chip) { c.globalAlpha = 1; chip.z = (HIT[chip.kind]?.[0] ?? 24 + 4 * clamp(Math.log10(chip.n), 0, 3)) / EM; say(chip, 4, row, chip.z * (1 + chip.kick)); }
-  else { c.globalAlpha = gone ? gone.t : 1; line('COMBO', 6, row, 0.29, 7); }
+  // 赤いダメージ。本家と同じく、1発ずつ別の数字で出し、足し合わせない
+  base();
+  pops = pops.filter(p => (p.t += dt) < HIT[p.kind][2]);
+  label = clamp(label + (pops.length ? -8 : 4) * dt, 0, 1);
+  if (label) { c.globalAlpha = label; line('COMBO', 4, -cap - 18, 0.27, 7); }
+  for (const p of pops) damage(p);
   c.globalAlpha = 1;
-  if (busy || chip || gone || bits.length || wave) frame = requestAnimationFrame(step); // 動きがなければ休む
+  if (busy || pops.length || label < 1 || bits.length || wave) frame = requestAnimationFrame(step); // 動きがなければ休む
 }
 // 光の筋と残像。残像は、その瞬間の絵を写して広げる
 function burst(z) {
@@ -190,56 +196,59 @@ function burst(z) {
   wave = { t: 0, z };
 }
 
-const drop = () => { gone = { ...chip, t: 0 }; chip = null; };
-const add = () => { // たまった分を「+34」へ積む。技のダメージを読ませている間は待つ
-  if (still.matches || carry < 1 || (chip?.kind && chip.t < HIT[chip.kind][1])) return;
-  if (chip?.kind) drop();
-  chip ??= { n: 0, t: 0, kick: 0, z: 0 };
-  chip.n += carry; chip.t = carry = 0; chip.kick = Math.max(chip.kick, 0.08);
+const pop = (n, kind) => {
+  if (n < 1) return;
+  const s = String(Math.round(n)), tall = HIT[kind][0], sum = [...s].reduce((n, ch) => n + red[ch].w, 0), half = sum * tall / red[0].tall / 2, span = Math.max(170, width() / unit + 20);
+  let best = null, far = -1;
+  for (let i = 0; i < 24; i++) { // 残っている数字と、いちばん重ならない所
+    const x = clamp(-rnd(0, 1) * span, half + 34 - W / unit, 20 - half), y = -rnd(0, tall > 20 ? 40 : 24), d = Math.min(200, ...pops.map(p => Math.hypot((x - p.x) / (half + p.half), (y - p.y + 24 * out(p.t / HIT[p.kind][2])) / (tall + HIT[p.kind][0]) * 2))) + rnd(0, 0.1);
+    if (d > far) { far = d; best = { s, kind, t: 0, x, y, sum, half }; }
+  }
+  pops = [...pops, best].slice(-9);
 };
+const tell = now => { if (!still.matches) pop(carry, 'write'); carry = 0; poppedAt = now; };
 // いまの合計、猶予の残り（0〜1）、色 [ふち, 本体, 芯]、線のうち予備時間が占める割合
 export function show(total, left, colors, now, more = 0) {
   if ((next ?? pal).join() !== colors.slice(0, 3).join()) { next = colors.slice(0, 3); todo = 0; }
-  if (total > goal && now - toldAt >= BEAT) { carry += total - goal; goal = total; toldAt = now; add(); }
+  if (total > goal && now - toldAt >= BEAT) { carry += total - goal; goal = total; toldAt = now; if (now - poppedAt >= LONG) tell(now); }
   rest = left; extra = more;
   wake();
 }
-// 1画書き終えた。間隔を待たずに足し、画ごとに小さくはねる
+// 1画書き終えた。間隔を待たずに足し、赤い数字を1つ出す
 export function beat(total) {
   if (still.matches || box.hidden) return;
-  carry += total - goal; goal = total; add();
-  if (chip && !chip.kind) chip.kick = 0.3;
+  carry += total - goal; goal = total; tell(Date.now());
   punch = Math.max(punch, 0.07);
   spark(width() / unit / big, 4);
   wake();
 }
 // 技が当たった。その場で足し、大きく出す
-export function hit(n, kind, more) { // more = 連撃の2発目から。同じ「+300」に積み上げる
+export function hit(n, kind, more) { // more = 連撃の2発目から
   goal += n;
   if (still.matches) return wake();
-  if (more && chip?.kind === kind) { chip.n += n; chip.t = 0; chip.kick = 0.35; punch = Math.max(punch, 0.09); spin = 3; spark(width() / unit / big, 4, 200); return wake(); }
-  const [, , kick, bitsN] = HIT[kind];
-  if (chip) drop();
-  chip = { n, kind, t: 0, kick: 0.5, z: 0 };
-  spin = kind === 'small' ? 3 : 6; punch = Math.max(punch, kick); sheen = 0;
-  spark(width() / unit / big, bitsN, 170 + kick * 800); burst(0.6 + kick * 2.4);
+  const [, , , kick, bitsN] = HIT[kind], w = width() / unit / big;
+  pop(n, kind);
+  spin = Math.max(spin, kind === 'small' || more ? 3 : 6); punch = Math.max(punch, more ? 0.09 : kick);
+  if (more) spark(w, 4, 200);
+  else { sheen = 0; spark(w, bitsN, 170 + kick * 800); burst(0.6 + kick * 2.4); }
   wake();
 }
-export function reset() { goal = carry = 0; places = []; chip = gone = null; spin = 1; bits = []; wave = null; punch = 0; rest = bar = 1; extra = stock = 0; big = 1; }
+export function reset(total = 0) { goal = total; carry = 0; places = []; pops = []; spin = 1; bits = []; wave = null; punch = 0; rest = bar = 1; extra = stock = 0; big = 1; }
 export function size(w) { // 画面の幅に合わせる
   const d = Math.min(2, devicePixelRatio || 1), was = [W, D, unit].join();
   unit = w < 600 ? 0.62 : 1; W = Math.min(480, w); H = 230 * unit; D = d;
   if (was === [W, D, unit].join()) return;
   box.width = ghost.width = Math.round(W * D); box.height = ghost.height = Math.round(H * D); box.style.width = `${W}px`; box.style.height = `${H}px`;
   pal ??= ['#2f66e0', '#6c9bff', '#cfdcff'];
-  paintGlyphs(pal, CHARS); flip(pal); wake();
+  paintGlyphs(pal, CHARS); flip(pal); paintRed(); wake();
 }
 // 最初の1回は描画の準備に0.3秒ほどかかる。書き始めに止まらないよう、起動時に一度ひととおり描いておく
-document.fonts.load(`${EM}px Combo`).catch(() => {}).then(() => {
+Promise.all(['Combo', 'Hit'].map(f => document.fonts.load(`${EM}px ${f}`))).catch(() => {}).then(() => {
   W = 0; size(innerWidth);
   if (!box.hidden) return;
-  places = [1, 2, 3, 4].map(pos => ({ pos: pos + 0.5, speed: 0, pop: 1, in: 1 })); goal = 9999; punch = 0.3; chip = { n: 9, kind: 'small', t: 0, kick: 0.2 };
+  const was = goal;
+  places = [1, 2, 3, 4].map(pos => ({ pos: pos + 0.5, speed: 0, pop: 1, in: 1 })); goal = 9999; punch = 0.3; pop(1234567890, 'small');
   burst(1); spark(200, 4, 200); draw(performance.now());
   c.getImageData(0, 0, 1, 1); // ここで描き切らせる
-  reset(); cancelAnimationFrame(frame); frame = 0;
+  reset(was); cancelAnimationFrame(frame); frame = 0;
 });

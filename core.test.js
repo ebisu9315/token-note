@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace } from './core.js';
+import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -182,4 +182,18 @@ test('技のダメージ: 大技 > 全画面 > ほか。書いた線の長さは
 test('演出は60Hzなら毎コマ、120Hzなら1つおき。同じコマの呼び出しはそろう', () => {
   const count = hz => { const p = pace(); let n = 0; for (let i = 0; i < hz; i++) { const at = i * 1000 / hz, a = p(at); assert.equal(p(at), a); n += a; } return n; };
   assert.equal(count(60), 60); assert.equal(count(120), 60);
+});
+
+test('コンボの数字は、邪魔なときだけ、空いた所へ動く', () => {
+  const W = 1000, H = 700, w = 220, h = 190, ink = boxes => (x, y, w, h) => boxes.reduce((n, [a, b, c, d]) => n + Math.max(0, Math.min(x + w, c) - Math.max(x, a)) * Math.max(0, Math.min(y + h, d) - Math.max(y, b)), 0) / w / h;
+  const free = ink([]), home = [780, 0], pen = (x, y) => ({ x, y, flow: 1 });
+  assert.deepEqual(seat(free, W, H, w, h, home, pen(100, 60)), home, '離れて書いている間は動かない');
+  const away = seat(free, W, H, w, h, home, pen(740, 60));
+  assert.ok(away[1] > 60 + 110 || away[0] > 740 + 90, `ペンが来たら、書く行から外れる ${away}`);
+  const text = ink([[40, 0, 1000, 480]]), [x, y] = seat(text, W, H, w, h, home, pen(500, 470));
+  assert.equal(text(x, y, w, h), 0, '字のない所を選ぶ');
+  assert.ok(x >= 0 && y >= 0 && x + w <= W && y + h <= H);
+  const full = ink([[0, 0, W, H]]), here = [400, 300];
+  assert.deepEqual(seat(full, W, H, w, h, here, pen(10, 10)), here, 'どこも空いていなければ、うろうろしない');
+  assert.deepEqual(seat(free, W, H, w, h, [900, 650], null), [W - w, H - h], '桁が増えたら内側へ戻す');
 });
