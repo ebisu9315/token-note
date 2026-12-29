@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
-import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, fresh, take, peek, act, stroke, grace, life, resume, status, forecast } from './effects.js';
+import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset } from './effects.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
 
 test('全員の全スキルに効果と説明がある。どれも知っている言葉だけで書いてある', () => {
-  const words = ['pow', 'n', 'atk', 'vul', 'spd', 'heal', 'def', 'echo', 'bomb', 'time', 'guard', 'stop', 'sp', 'call', 'copy', 'again', 'grow', 'open', 'low', 'dp', 'cure', 'rest'], used = new Set();
+  const words = ['pow', 'n', 'atk', 'vul', 'spd', 'heal', 'def', 'echo', 'bomb', 'time', 'guard', 'stop', 'sp', 'call', 'copy', 'again', 'grow', 'charge', 'open', 'low', 'dp', 'cure', 'rest'], used = new Set();
   assert.deepEqual(Object.keys(EFFECTS).sort(), Object.keys(OPERATORS).sort());
   for (const op in OPERATORS) {
     assert.equal(EFFECTS[op].length, OPERATORS[op].skills.length - 1, op);
     for (const e of EFFECTS[op]) { for (const k in e) { assert.ok(words.includes(k), `${op}: ${k}`); used.add(k); } assert.ok(!/undefined|NaN|null|Infinity/.test(describe(e) + describe(e, true)), `${op}: ${describe(e)}`); }
-    assert.ok(tags(op).length <= 4);
+    assert.ok(tags(op).length <= 4 && [...tags(op), ...EFFECTS[op].flatMap(e => explain(e).map(x => x[0])).filter(Boolean)].every(m => MARKS[m]), op);
   }
   assert.deepEqual(words.filter(w => !used.has(w)), []); // 使っていない仕組みを残さない
   for (const op in TALENTS) assert.ok(OPERATORS[op] && !/undefined|NaN/.test(describeTalent(op)), op);
@@ -70,10 +70,30 @@ test('爆弾・追加ダメージ・コピー・使うほど強い', () => {
   const e = fresh(), x = all(act(e, 'thorns', 3, 100, [])); assert.ok(all(act(e, 'thorns', 3, 100, [])) > x * 1.3);
 });
 
+test('考えて手を止めた30秒ごとに技がたまり、使うとなくなる', () => {
+  const b = fresh(), team = ['chongyue'];
+  resume(b, team, 29); assert.equal(b.charge, 0);
+  assert.deepEqual(status(b, team, 65).find(s => s[0] === '溜'), ['溜', '', 2]); assert.equal(b.charge, 0); // 見るだけでは増えない
+  resume(b, team, 500); const r = act(b, 'chongyue', 1, 100, team); assert.equal(r.hits.length, 9); near(all(r), 600); assert.equal(b.charge, 0);
+  assert.equal(act(b, 'chongyue', 1, 100, team).hits.length, 3);
+});
+
+test('閉じても続きから始められる。「コンボが続く間」の効果もそのまま', () => {
+  act(board, 'surtr', 3, 0, []); act(board, 'saileach', 2, 0, []); const was = board.buffs.map(x => [x.id, x.v, x.left]), s = freeze();
+  reset(); assert.equal(board.buffs.length, 0); thaw(s); assert.deepEqual(board.buffs.map(x => [x.id, x.v, x.left]), was); assert.equal(board.pool, 40);
+  assert.equal(act(board, 'muelsyse', 2, 0, []).dp, 18); reset(); // 直前の人の効果も写せる
+});
+
+test('素質がだれに効くか。得意技を選ぶと目安が変わる', () => {
+  assert.equal(reach('mostima', ['mostima', 'chen', 'eyja']), 'モスティマ・エイヤフィヤトラに効く'); assert.equal(reach('siege', ['siege']), 'シージに効く');
+  assert.equal(reach('shu', ['shu', 'ling']), 'あと2人で効く'); assert.equal(reach('exusiai', ['exusiai']), '効く相手がいない'); assert.equal(reach('kroos', ['kroos']), '');
+  const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time * 1.5);
+});
+
 test('どの編成でも、火力の目安は行きすぎない', () => {
   const ids = Object.keys(OPERATORS), rnd = (() => { let s = 7; return () => (s = s * 16807 % 2147483647) / 2147483647; })();
   for (let i = 0; i < 60; i++) {
-    const team = [...ids].sort(() => rnd() - 0.5).slice(0, 1 + i % 12), f = forecast(team, damage);
+    const team = [...ids].sort(() => rnd() - 0.5).slice(0, 1 + i % 12), f = forecast(team, damage, Object.fromEntries(team.map(op => [op, i % 2 ? EFFECTS[op].length : 0])));
     assert.ok(Object.values(f).every(Number.isFinite) && f.power > 0.2 && f.power < 8 && f.pace >= 1 && f.pace < 3, JSON.stringify([team, f]));
   }
   const b = fresh(); for (const op of ids) { act(b, op, 1, 1, ids); assert.ok(status(b, ids).every(s => s.length === 3 && !/NaN|Inf|undef/.test(s.join()))); }

@@ -2,12 +2,12 @@
 // 原作の効果を、このアプリの仕組みに置き換えている。敵の攻撃にあたるのは「時間切れ」。
 //   ダメージ = 威力（pow・n） / 攻撃力+ = atk / 防御力-・術耐性-・脆弱 = vul / 攻撃速度+ = spd / SP回復・引き寄せ = sp・call
 //   治療・突き飛ばし = time（予備時間） / 防御力+・回避 = def（猶予） / バリア・HP1で耐える = guard / 所持コスト = dp（大技ゲージ。コスト2で1%）
-//   スタン・バインド = stop / 継続ダメージ・反撃・召喚物 = echo / 爆弾・マーク = bomb / 再配置の速さ = again / 使うほど強い = grow / 自身がスタン = rest / 状態異常の解除 = cure
-// 長さは秒でなく「技の回数」で数える。考えている間に効果が減らない。原作の秒数は、およそ5秒で1回に直した
+//   スタン・バインド = stop / 継続ダメージ・反撃・召喚物 = echo / 爆弾・マーク = bomb / 再配置の速さ = again / 使うほど強い = grow / チャージ = charge（考えて手を止めた時間でたまる） / 自身がスタン = rest / 状態異常の解除 = cure
+// 長さは秒でなく「技の回数」で数える。考えている間に効果が減らない。原作の秒数は、およそ5秒で1回に直した。攻撃力の上がる時間が長いスキルは、通常攻撃（1画ごと）が強くなるので echo。SPの少ない「次の通常攻撃時」は、すぐ次へ回るので spd
 import { OPERATORS } from './ops.js';
 
 const ON = Infinity; // 原作の「退場まで効果継続」= コンボが続く間
-const RAPID = { pow: 1.45, spd: [0.25, 3] }, FORCE = { pow: 2 }, STRIKE = { pow: 2.9 }, CHARGE_IN = { pow: 0.6, dp: 6 }, MEND = { pow: 0.3, time: 10, heal: [0.9, 5] }; // 名前が同じスキルは効果も同じ
+const RAPID = { pow: 1.45, spd: [0.25, 3] }, FORCE = { pow: 1.7, echo: [0.3, 20] }, STRIKE = { pow: 2.9, spd: [0.3, 1] }, CHARGE_IN = { pow: 0.6, dp: 6 }, MEND = { pow: 0.3, time: 10, heal: [0.9, 5] }; // 名前が同じスキルは効果も同じ
 
 // 編成の仲間の範囲。melee・arts などの言葉は WHO で読む
 const GROUP = {
@@ -29,47 +29,47 @@ function fits(who, op, from, team) {
 export const EFFECTS = {
   amiya: [{ spd: [0.35, 5] }, { pow: 2.2, n: 8, rest: 1 }, { pow: 3, rest: 1 }],
   texas: [CHARGE_IN, { pow: 1.7, n: 2, dp: 6, stop: 1 }],
-  bagpipe: [RAPID, { pow: 2, n: 2 }, { pow: 2.4, n: 3, def: [20, 4] }],
+  bagpipe: [RAPID, { pow: 2, n: 2, charge: 2 }, { pow: 2.4, n: 3, def: [20, 4] }],
   chen: [{ pow: 1.7, stop: 1 }, { pow: 2.2, n: 2 }, { pow: 2.6, n: 10, stop: 2 }],
   silverash: [STRIKE, { pow: 0.5, def: [40, 4], time: 15 }, { pow: 3, n: 3, def: [-30, 5] }],
-  surtr: [{ pow: 2.4, again: 3 }, { pow: 2.3 }, { pow: 2.6, time: 30, atk: [1, ON, 'self'], def: [-40, ON] }],
+  surtr: [{ pow: 2.4, again: 3 }, { pow: 2, echo: [0.3, 16] }, { pow: 2.6, time: 30, atk: [1, ON, 'self'], def: [-40, ON] }],
   skadi: [RAPID, { open: [1.7, 12] }, { pow: 2.3, def: [30, 8] }],
   blaze: [STRIKE, { atk: [1, ON, 'self'], def: [15, ON] }, { pow: 2.8, time: -10 }],
   thorns: [FORCE, { pow: 0.5, echo: [0.6, 20], def: [30, 6] }, { pow: 1.6, spd: [0.15, 5], grow: [0.6, 1] }],
   hoshiguma: [{ pow: 1.4, def: [40, 5] }, { pow: 0.5, echo: [0.6, 24], def: [15, 5] }, { pow: 2.4, n: 3, def: [40, 4] }],
   saria: [{ pow: 0.5, time: 15 }, { pow: 0.4, time: 20 }, { pow: 0.5, time: 20, vul: [0.55, 5, 'arts'] }],
-  exusiai: [{ pow: 1.6, n: 3 }, { pow: 1.9, n: 4 }, { pow: 2.6, n: 5, spd: [0.25, 3] }],
+  exusiai: [{ pow: 1.6, n: 3, spd: [0.3, 1] }, { pow: 1.9, n: 4 }, { pow: 2.6, n: 5, spd: [0.25, 3] }],
   w: [{ pow: 2, stop: 1 }, { pow: 0.8, bomb: [2, 0.4], stop: 1 }, { pow: 1.6, n: 4, bomb: [3, 0.4], stop: 2 }],
   eyja: [{ pow: 1.3, spd: [0.25, 4], grow: [0.6, 1] }, { pow: 2, vul: [0.25, 3, 'arts'] }, { pow: 2.8, n: 6 }],
   mostima: [FORCE, { pow: 1.4, n: 7, stop: 4 }, { pow: 2.4, stop: 2, time: 10 }],
   nightingale: [MEND, { pow: 0.3, time: 10, guard: 1 }, { pow: 0.3, time: 20, def: [60, 8] }],
-  angelina: [{ pow: 2.1 }, { pow: 1.2, n: 6, spd: [0.35, 5] }, { pow: 2.2, n: 5, stop: 3 }],
+  angelina: [{ pow: 1.8, echo: [0.3, 20] }, { pow: 1.2, n: 6, spd: [0.35, 5] }, { pow: 2.2, n: 5, stop: 3 }],
   phantom: [{ pow: 0.6, guard: 1, again: 3 }, { pow: 1.8, n: 10, again: 3 }, { pow: 1.8, stop: 1, time: 5, again: 4 }],
   siege: [CHARGE_IN, { pow: 2.1, dp: 2 }, { pow: 2.6, stop: 1 }],
   saileach: [{ pow: 0.2, dp: 9 }, { pow: 0.2, dp: 10, time: 10, def: [20, 3] }, { pow: 1.4, dp: 5, stop: 2, vul: [0.3, 3] }],
   flametail: [{ pow: 0.8, dp: 3, def: [30, 2] }, { pow: 1.7, n: 2, dp: 7, def: [20, 3] }, { pow: 1.6, n: 3, dp: 4, spd: [0.2, 2] }],
   muelsyse: [{ pow: 1.2, dp: 7, spd: [0.2, 3] }, { pow: 0.5, dp: 8, time: 10, copy: 1 }, { pow: 0.5, dp: 8, stop: 1, copy: 1 }],
   ines: [{ dp: 1, echo: [0.5, 8] }, { pow: 1.4, dp: 4, spd: [0.3, 5] }, { pow: 1.7, dp: 5, again: 4 }],
-  mountain: [{ pow: 2, n: 2 }, { pow: 1.5, time: 15 }, { pow: 2.5, n: 2, time: 10 }],
-  chongyue: [{ pow: 2.4, n: 3 }, { pow: 2.4, n: 2, stop: 1 }, { pow: 1.8, grow: [0.4, 5] }],
-  hellagur: [{ pow: 1.8, n: 2 }, { pow: 1.9, n: 2, def: [35, 3] }, { pow: 2.4, n: 3 }],
+  mountain: [{ pow: 2, n: 2, spd: [0.3, 1] }, { pow: 1.5, time: 15 }, { pow: 2.5, n: 2, time: 10 }],
+  chongyue: [{ pow: 2.4, n: 3, charge: 2 }, { pow: 2.4, n: 2, stop: 1 }, { pow: 1.8, grow: [0.4, 5] }],
+  hellagur: [{ pow: 1.8, n: 2, spd: [0.3, 1] }, { pow: 1.9, n: 2, def: [35, 3] }, { pow: 2.4, n: 3 }],
   nearl: [{ pow: 1.3, atk: [0.7, ON, 'self'], spd: [0.2, 3] }, { pow: 2.6, guard: 1, again: 5 }, { pow: 2.4, n: 2, stop: 2, def: [30, 4] }],
-  mlynar: [{ pow: 2, def: [30, 5] }, { pow: 2.3, n: 2 }, { pow: 1.8, n: 5, atk: [0.5, 6, 'kaz'] }],
-  irene: [{ pow: 1.9, n: 2 }, { pow: 2.1, stop: 2 }, { pow: 2.8, n: 12, stop: 1 }],
+  mlynar: [{ pow: 2, def: [30, 5] }, { pow: 2.3, n: 2, charge: 2 }, { pow: 1.8, n: 5, atk: [0.5, 6, 'kaz'] }],
+  irene: [{ pow: 1.9, n: 2, stop: 1 }, { pow: 2.1, stop: 2 }, { pow: 2.8, n: 12, stop: 1 }],
   nian: [{ pow: 1.5, def: [35, 5] }, { pow: 0.4, echo: [0.5, 24], def: [50, 6] }, { pow: 1.5, def: [60, 8], cure: 1 }],
   mudrock: [{ pow: 0.7, def: [50, 6] }, { pow: 1.7, time: 10, stop: 1 }, { pow: 2.4, stop: 2, def: [30, 5] }],
   shu: [{ pow: 0.5, time: 15 }, { pow: 0.3, time: 25, def: [15, 4] }, { pow: 0.6, time: 15, atk: [0.25, 5], spd: [0.15, 5] }],
   penance: [{ pow: 2, stop: 1 }, { pow: 0.4, echo: [0.6, 16], def: [45, 4] }, { pow: 2.8, guard: 1 }],
-  typhon: [RAPID, { pow: 1.7, n: 2, stop: 1, grow: [0.5, 1] }, { pow: 2.8, n: 5 }],
-  rosmontis: [{ pow: 1.8, n: 2 }, { pow: 2, n: 3, stop: 1 }, { pow: 1.9, n: 2, stop: 1, vul: [0.3, 4, 'phys'] }],
+  typhon: [RAPID, { pow: 1.7, n: 2, stop: 1, grow: [0.5, 1] }, { pow: 2.8, n: 5, stop: 1 }],
+  rosmontis: [{ pow: 1.8, n: 2, spd: [0.3, 1] }, { pow: 2, n: 3, stop: 1 }, { pow: 1.9, n: 2, stop: 1, vul: [0.3, 4, 'phys'] }],
   wisadel: [{ pow: 1.9, n: 3, stop: 1 }, { pow: 2.2, n: 4, spd: [0.2, 3] }, { pow: 2.8, echo: [0.5, 30] }],
-  chenholi: [{ pow: 1.9, n: 4 }, { pow: 1.3, vul: [0.3, 4, 'phys'] }, { pow: 2, n: 8, vul: [0.4, 5, 'phys'] }],
+  chenholi: [{ pow: 1.9, n: 4, spd: [0.3, 1] }, { pow: 1.3, vul: [0.3, 4, 'phys'] }, { pow: 2, n: 8, vul: [0.4, 5, 'phys'] }],
   ifrit: [{ pow: 1.2, spd: [0.3, 4] }, { pow: 1.6, vul: [0.3, 3, 'phys'], echo: [0.4, 12] }, { pow: 2, n: 6, vul: [0.2, 5, 'arts'], time: -10 }],
-  ceobe: [{ pow: 2.1, stop: 1 }, { pow: 1.3, n: 4, spd: [0.35, 6] }, { pow: 3.1 }],
+  ceobe: [{ pow: 2.1, stop: 1 }, { pow: 1.3, n: 4, spd: [0.35, 6] }, { pow: 2.8, vul: [0.2, 3] }],
   goldenglow: [{ pow: 1.2, spd: [0.2, 5], echo: [0.4, 20] }, { atk: [0.6, ON, 'self'], echo: [0.15, ON] }, { pow: 1.6, n: 6, echo: [0.8, 24] }],
-  dusk: [{ pow: 2.5 }, { pow: 1.6, spd: [0.2, 4], low: [0.5, 0.3] }, { pow: 2, echo: [0.6, 30] }],
+  dusk: [{ pow: 2.5, charge: 2 }, { pow: 1.6, spd: [0.2, 4], low: [0.5, 0.3] }, { pow: 2, echo: [0.6, 30] }],
   logos: [{ atk: [1, ON, 'self'], low: [0.2, 1.5] }, { pow: 1.6, n: 6, grow: [0.5, 3] }, { pow: 3, n: 4, def: [30, 5] }],
-  hoolheyak: [{ pow: 2, n: 2, stop: 1 }, { pow: 2.4, n: 9 }, { pow: 2.7, stop: 2 }],
+  hoolheyak: [{ pow: 2, n: 2, stop: 1 }, { pow: 2.4, n: 9, stop: 1 }, { pow: 2.7, stop: 2 }],
   kaltsit: [{ pow: 0.5, def: [50, 6] }, { pow: 1.7, spd: [0.35, 4] }, { pow: 3.2, time: -10 }],
   shining: [{ pow: 0.3, time: 10, heal: [0.8, 4] }, { pow: 0.3, guard: 1, def: [25, 3] }, { pow: 0.3, time: 15, def: [80, 8] }],
   reed: [{ ...RAPID, time: 10 }, { pow: 0.8, time: 15, echo: [0.6, 18] }, { pow: 2, echo: [0.6, 24] }],
@@ -79,15 +79,15 @@ export const EFFECTS = {
   virtuosa: [{ pow: 2, vul: [0.15, 2] }, { spd: [0.25, 4], vul: [0.25, 4] }, { pow: 0.2, atk: [0.3, 8], def: [30, 8] }],
   texalter: [{ pow: 1.7, echo: [0.6, 14], again: 4 }, { pow: 1.6, n: 2, vul: [0.3, 3, 'arts'], again: 4 }, { pow: 2.4, n: 8, stop: 2, again: 5 }],
   gladiia: [{ pow: 1.8, sp: 1 }, { pow: 1.9, n: 2, sp: 1 }, { pow: 1.8, n: 5, stop: 1, sp: 2 }],
-  mizuki: [{ pow: 2.2 }, { pow: 1.5, n: 2, spd: [0.25, 4], stop: 1 }, { pow: 2.8, n: 3, stop: 2, time: -10 }],
+  mizuki: [{ pow: 2.2, charge: 2 }, { pow: 1.5, n: 2, spd: [0.25, 4], stop: 1 }, { pow: 2.8, n: 3, stop: 2, time: -10 }],
   lee: [{ atk: [0.6, ON, 'self'], def: [20, ON] }, { pow: 0.6, spd: [0.2, 2], bomb: [5, 0.35] }, { pow: 1.6, time: 10, def: [30, ON] }],
   saga: [CHARGE_IN, { pow: 2.2, n: 2, dp: 2 }, { pow: 2, dp: 10, low: [0.5, 0.5] }],
-  lappland: [{ atk: [0.7, ON, 'self'], def: [15, ON] }, { pow: 2.4, n: 2 }],
+  lappland: [{ atk: [0.7, ON, 'self'], def: [15, ON] }, { pow: 2.2, n: 2, echo: [0.3, 16] }],
   ayerscarpe: [{ pow: 1.7, n: 3, stop: 1 }, { pow: 2.2, n: 3, atk: [0.25, 4, 'melee'] }],
   specter: [FORCE, { pow: 2.6, guard: 1, rest: 1 }],
-  laplume: [{ pow: 1.8, n: 2 }, { pow: 1.7, spd: [0.35, 5], low: [0.5, 0.5] }],
+  laplume: [{ pow: 1.8, n: 2, spd: [0.3, 1] }, { pow: 1.7, spd: [0.35, 5], low: [0.5, 0.5] }],
   platinum: [FORCE, { pow: 1.2, atk: [1, ON, 'self'] }],
-  azureus: [{ pow: 1.9, n: 2 }, { pow: 1.9, n: 4, echo: [0.3, 16] }],
+  azureus: [{ pow: 1.9, n: 2, spd: [0.3, 1] }, { pow: 1.9, n: 4, echo: [0.3, 16] }],
   kroos: [{ pow: 1.5, n: 2, again: 4 }],
   ebenholz: [{ pow: 1.6, n: 9, spd: [0.25, 2] }, { pow: 1.4, n: 4, echo: [0.5, 16], sp: 1 }, { pow: 2.6, spd: [0.3, 4] }],
   ansel: [{ pow: 0.4, time: 20 }],
@@ -108,30 +108,35 @@ export const TALENTS = {
 // ---------- 説明文。データから作るので、実際の効果と食い違わない ----------
 const pct = v => `${Math.round(v * 100)}%`, sign = v => (v < 0 ? '−' : '+') + Math.abs(v), turns = n => (n === ON ? 'コンボが続く間' : `次の${n}回`);
 const whose = w => (w ? `${WHO[w] ?? w}の` : '');
-export function describe(e, brief) { // brief = ほかの隊員に効くところだけ
-  const { pow = 1, n = 1 } = e, out = [];
-  if (!brief) out.push(n > 1 ? `威力${pow}倍の${n}連撃` : pow === 1 ? '通常の威力' : `威力${pow}倍`);
-  if (e.grow && !brief) out.push(`使うたび威力+${pct(e.grow[0])}${e.grow[1] > 1 ? `（${e.grow[1]}回まで）` : '（1回だけ）'}`);
-  if (e.open && !brief) out.push(`コンボの最初の${e.open[1]}回以内なら威力+${pct(e.open[0])}`);
-  if (e.low && !brief) out.push(`5時間制限の残りが${pct(e.low[0])}以下なら威力+${pct(e.low[1])}`);
-  if (e.atk) out.push(`${turns(e.atk[1])}、${whose(e.atk[2])}攻撃力+${pct(e.atk[0])}`);
-  if (e.vul) out.push(`${turns(e.vul[1])}、敵が受ける${WHO[e.vul[2]] ?? ''}ダメージ+${pct(e.vul[0])}`);
-  if (e.spd) out.push(`${turns(e.spd[1])}、技の間隔−${pct(e.spd[0])}`);
-  if (e.sp) out.push(`次の${e.sp}人がすぐに続く`);
-  if (e.call) out.push(`${WHO[e.call] ?? e.call}を1人すぐに呼ぶ`);
-  if (e.copy) out.push('直前の隊員の効果をもう一度使う');
-  if (e.again) out.push(`${e.again}回あとにもう一度登場`);
-  if (e.stop) out.push(`足止め${e.stop}回（味方の効果が減らない）`);
-  if (e.echo) out.push(`${e.echo[1] === ON ? 'コンボが続く間' : `次の${e.echo[1]}画`}、書いた分の${pct(e.echo[0])}を追加ダメージ`);
-  if (e.bomb) out.push(`${e.bomb[0]}回あとに爆発（それまでの技のダメージの${pct(e.bomb[1])}）`);
-  if (e.dp) out.push(`大技ゲージ+${e.dp}%`);
-  if (e.time) out.push(`コンボの予備時間${sign(e.time)}秒`);
-  if (e.heal) out.push(`${turns(e.heal[1])}、回復する予備時間+${pct(e.heal[0])}`);
-  if (e.def) out.push(`${turns(e.def[1])}、コンボの猶予${sign(e.def[0])}秒`);
-  if (e.guard) out.push('時間切れでも1分だけ踏みとどまる');
-  if (e.cure) out.push('休みの隊員を復帰させる');
-  if (e.rest) out.push('反動で次の出番は休み');
-  return out.join(' / ');
+// 印。カード、スキルの説明、書いている間のバーで、同じ字は同じ意味
+export const MARKS = { 攻: '味方の攻撃力', 脆: '敵が受けるダメージ', 速: '技の間隔の短さ', 続: '続けて出る', 止: '足止め（効果が減らない）', 追: '1画ごとの追加ダメージ', 爆: '爆発まで', 溜: '考えてためた技', 大: '大技ゲージ', 時: 'コンボの予備時間', 守: 'コンボの猶予', 耐: '時間切れで1分踏みとどまる' };
+const MARK = { atk: '攻', vul: '脆', spd: '速', quick: '速', sp: '続', call: '続', copy: '続', again: '続', stop: '止', echo: '追', bomb: '爆', charge: '溜', dp: '大', time: '時', heal: '時', def: '守', guard: '耐' };
+export const describe = (e, brief) => explain(e, brief).map(x => x[1]).join(' / ');
+export function explain(e, brief) { // [印, 文] の並び。brief = ほかの隊員に効くところだけ
+  const { pow = 1, n = 1 } = e, out = [], push = (key, s) => out.push([MARK[key] ?? '', s]);
+  if (!brief) push('', n > 1 ? `威力${pow}倍の${n}連撃` : pow === 1 ? '通常の威力' : `威力${pow}倍`);
+  if (e.grow && !brief) push('', `使うたび威力+${pct(e.grow[0])}${e.grow[1] > 1 ? `（${e.grow[1]}回まで）` : '（1回だけ）'}`);
+  if (e.open && !brief) push('', `コンボの最初の${e.open[1]}回以内なら威力+${pct(e.open[0])}`);
+  if (e.low && !brief) push('', `5時間制限の残りが${pct(e.low[0])}以下なら威力+${pct(e.low[1])}`);
+  if (e.charge && !brief) push('charge', `手を止めて考えた${THINK}秒ごとに1回分ふえる（${e.charge}回まで）`);
+  if (e.atk) push('atk', `${turns(e.atk[1])}、${whose(e.atk[2])}攻撃力+${pct(e.atk[0])}`);
+  if (e.vul) push('vul', `${turns(e.vul[1])}、敵が受ける${WHO[e.vul[2]] ?? ''}ダメージ+${pct(e.vul[0])}`);
+  if (e.spd) push('spd', `${turns(e.spd[1])}、技の間隔−${pct(e.spd[0])}`);
+  if (e.sp) push('sp', `次の${e.sp}人がすぐに続く`);
+  if (e.call) push('call', `${WHO[e.call] ?? e.call}を1人すぐに呼ぶ`);
+  if (e.copy) push('copy', '直前の隊員の効果をもう一度使う');
+  if (e.again) push('again', `${e.again}回あとにもう一度登場`);
+  if (e.stop) push('stop', `足止め${e.stop}回（味方の効果が減らない）`);
+  if (e.echo) push('echo', `${e.echo[1] === ON ? 'コンボが続く間' : `次の${e.echo[1]}画`}、書いた分の${pct(e.echo[0])}を追加ダメージ`);
+  if (e.bomb) push('bomb', `${e.bomb[0]}回あとに爆発（それまでの技のダメージの${pct(e.bomb[1])}）`);
+  if (e.dp) push('dp', `大技ゲージ+${e.dp}%`);
+  if (e.time) push('time', `コンボの予備時間${sign(e.time)}秒`);
+  if (e.heal) push('heal', `${turns(e.heal[1])}、回復する予備時間+${pct(e.heal[0])}`);
+  if (e.def) push('def', `${turns(e.def[1])}、コンボの猶予${sign(e.def[0])}秒`);
+  if (e.guard) push('guard', '時間切れでも1分だけ踏みとどまる');
+  if (e.cure) push('', '休みの隊員を復帰させる');
+  if (e.rest) push('', '反動で次の出番は休み');
+  return out;
 }
 export function describeTalent(op) {
   const t = TALENTS[op];
@@ -143,14 +148,29 @@ export function describeTalent(op) {
   if (e.def) out.push(`コンボの猶予+${e.def}秒`);
   return `${name}: ${e.need ? `歳が${e.need}人以上なら、` : ''}${out.join('、')}`;
 }
+// 素質が、この編成のだれに効くか。自分も数える
+export function reach(op, team) {
+  const [, e] = TALENTS[op] ?? [], who = e && (e.atk ?? e.vul ?? e.quick), sui = team.filter(x => GROUP.sui.includes(x)).length;
+  if (!e) return '';
+  if (e.need && sui < e.need) return `あと${e.need - sui}人で効く`;
+  if (e.def || !who[1]) return '全員に効く';
+  const l = team.filter(x => fits(who[1], x, op, team));
+  return l.length ? `${l.map(x => OPERATORS[x].name).join('・')}に効く` : '効く相手がいない';
+}
 // カードに出す、得意なことの印
-const TAGS = [['時', e => e.time > 0 || e.heal], ['守', e => e.guard || e.def?.[0] > 0], ['攻', e => e.atk && e.atk[2] !== 'self'], ['脆', e => e.vul], ['速', e => e.spd || e.quick], ['続', e => e.sp || e.call || e.copy || e.again], ['大', e => e.dp], ['止', e => e.stop], ['追', e => e.echo || e.bomb]];
-export const tags = op => { const all = [...EFFECTS[op], TALENTS[op]?.[1] ?? {}].map(e => (typeof e.def === 'number' ? { ...e, def: [e.def] } : e)); return TAGS.map(([t, has]) => [t, all.filter(has).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]); };
+export function tags(op) {
+  const n = {};
+  for (const e of [...EFFECTS[op], TALENTS[op]?.[1] ?? {}]) {
+    const good = Object.keys(e).filter(k => MARK[k] && !(k === 'atk' && e.atk[2] === 'self') && !(k === 'time' && e.time < 0) && !(k === 'def' && e.def[0] < 0) && !(k === 'spd' && e.spd[1] === 1)); // 自分だけ、不利になる、一瞬だけのものは得意に数えない
+    for (const m of new Set(good.map(k => MARK[k]))) n[m] = (n[m] ?? 0) + 1;
+  }
+  return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 4);
+}
 
 // ---------- 戦況。コンボが切れるまで続く ----------
-export const GRACE = 180, POOL = 420, GUARD = 60, MOST = 6; // 猶予・予備時間の上限・踏みとどまる長さ（秒）、倍率の上限
+export const GRACE = 180, POOL = 420, GUARD = 60, MOST = 6, THINK = 30; // 猶予・予備時間の上限・踏みとどまる長さ（秒）、倍率の上限、手を止めて1回分たまるまで（秒）
 const LEAST = 120, HASTE = 0.35, FASTEST = 0.5, CHAIN = 0.4; // HASTE = 攻撃速度の上限、FASTEST = 間隔の下限。これより詰めると技が重なりすぎて字が読みにくい。CHAIN = すぐに続くとき
-export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, pace: 1, prev: null, extra: false });
+export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, charge: 0, pace: 1, prev: null, extra: false });
 export const board = fresh();
 export const reset = () => Object.assign(board, fresh());
 
@@ -185,8 +205,9 @@ export function take(b, team) {
 
 // 技が当たった。base = 効果のないときのダメージ、left = 5時間制限の残り（0〜1）。返すもの = 当たるごとのダメージと、大技ゲージに足す%
 export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) {
-  const e = EFFECTS[op][skill - 1], key = `${op}${skill}`, used = b.uses[key] ?? 0, n = e.n ?? 1;
-  const own = grand ? 1 : (e.pow ?? 1) * (1 + (e.grow ? e.grow[0] * Math.min(used, e.grow[1]) : 0) + (e.open && b.count < e.open[1] ? e.open[0] : 0) + (e.low && left <= e.low[0] ? e.low[1] : 0)); // 帯の大技はもともと大きいので、威力は掛けない
+  const e = EFFECTS[op][skill - 1], key = `${op}${skill}`, used = b.uses[key] ?? 0, more = grand ? 0 : Math.min(e.charge ?? 0, b.charge), n = (e.n ?? 1) * (1 + more);
+  b.charge -= more;
+  const own = grand ? 1 : (e.pow ?? 1) * (1 + more) * (1 + (e.grow ? e.grow[0] * Math.min(used, e.grow[1]) : 0) + (e.open && b.count < e.open[1] ? e.open[0] : 0) + (e.low && left <= e.low[0] ? e.low[1] : 0)); // 帯の大技はもともと大きいので、威力は掛けない
   const total = base * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
   const hits = Array(n).fill(total / n);
   b.uses[key] = used + 1; b.count++;
@@ -215,8 +236,8 @@ export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) 
     if (f.call) { const next = team.map((_, i) => team[(b.turn + i) % team.length]).find(x => x !== op && fits(f.call, x)); if (next) b.soon.push({ op: next, in: 0, now: true }); }
   };
   add(op, key, e);
-  if (e.copy && b.prev) add(op, `copy${b.prev}`, b.prev);
-  if (!e.copy) b.prev = e;
+  if (e.copy && b.prev) add(op, `copy${b.prev}`, EFFECTS[b.prev[0]][b.prev[1] - 1]);
+  if (!e.copy) b.prev = [op, skill];
   return { hits, dp };
 }
 // 1画書き終えた。書いた分に足すダメージを返す
@@ -230,31 +251,36 @@ export function stroke(b, wrote) {
 // コンボが切れるまでの長さ（秒）。書くと猶予は満タンに戻り、予備は使った分だけ減ったまま
 export const grace = (b, team = []) => Math.max(LEAST, GRACE + b.buffs.reduce((n, x) => n + (x.key === 'def' ? x.v : 0), 0) + talent('def', null, team, b));
 export const life = (b, team) => grace(b, team) + b.pool + b.guard * GUARD;
-export function resume(b, team, away) { // away 秒ぶりに書いた
-  const over = away - grace(b, team);
-  if (over <= 0) return;
-  if (over > b.pool) b.guard = Math.max(0, b.guard - Math.ceil((over - b.pool) / GUARD));
-  b.pool = Math.max(0, b.pool - over);
+function spare(b, team, away) { // 書かずに away 秒たったときの、予備時間と踏みとどまる回数
+  const over = Math.max(0, away - grace(b, team));
+  return { pool: Math.max(0, b.pool - over), guard: over > b.pool ? Math.max(0, b.guard - Math.ceil((over - b.pool) / GUARD)) : b.guard };
 }
+export function resume(b, team, away) { // away 秒ぶりに書いた
+  Object.assign(b, spare(b, team, away));
+  b.charge = Math.min(2, b.charge + Math.floor(away / THINK));
+}
+// アプリが閉じられても続きから始められるように、文字列にする。「ずっと」（Infinity）は JSON で null になるので戻す
+export const freeze = () => JSON.stringify(board);
+export const thaw = s => Object.assign(board, JSON.parse(s, (k, v) => (k === 'left' && v === null ? ON : v)));
 
 // いま効いているもの。上のバーに出す [印, 大きさ, 残り]
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-export function status(b, team) {
+export function status(b, team, away = 0) {
   const all = (key, mark, show) => { const l = b.buffs.filter(x => x.key === key && x.who !== 'self'), v = l.reduce((n, x) => n + x.v, 0), left = Math.max(...l.map(x => x.left)); return l.length ? [[mark, show(v), left === ON ? '' : left]] : []; };
-  const echo = b.echo.reduce((n, x) => n + x.v, 0), more = Math.max(...b.echo.map(x => (x.left === ON ? 0 : x.left)), 0), extra = grace(b, team) - GRACE;
+  const echo = b.echo.reduce((n, x) => n + x.v, 0), more = Math.max(...b.echo.map(x => (x.left === ON ? 0 : x.left)), 0), extra = grace(b, team) - GRACE, { pool, guard } = spare(b, team, away), charge = Math.min(2, b.charge + Math.floor(away / THINK));
   return [
     ...all('atk', '攻', v => `+${pct(v)}`), ...all('vul', '脆', v => `+${pct(v)}`), ...all('spd', '速', v => `+${pct(Math.min(HASTE, v))}`),
     ...(b.stop ? [['止', '', b.stop]] : []), ...(b.echo.length ? [['追', `+${pct(echo)}`, more || '']] : []), ...(b.bombs.length ? [['爆', '', Math.min(...b.bombs.map(m => m.left))]] : []),
-    ...(extra ? [['猶', `${sign(Math.round(extra))}秒`, '']] : []), ...(b.pool >= 1 ? [['備', clock(b.pool), '']] : []), ...(b.guard ? [['守', '', b.guard]] : []),
+    ...(charge && team.some(op => EFFECTS[op].some(e => e.charge)) ? [['溜', '', charge]] : []), ...(extra ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
   ];
 }
 
-// 編成の特徴の目安。書き続けた場合を、くじ引きなしで回して平均する。base = 技の種類と書いた量からダメージを出す関数
-export function forecast(team, base) {
+// 編成の特徴の目安。書き続けた場合を、くじ引きなしで回して平均する。base = 技の種類と書いた量からダメージを出す関数、fav = 得意技 { 隊員: 番号 }
+export function forecast(team, base, fav = {}) {
   const PER = 250, SEC = 2.45, ROUNDS = 24, run = plain => {
     const b = fresh(), r = { sec: 0, dmg: 0, time: 0, dp: 0, def: 0 };
     for (let i = 0; i < ROUNDS * team.length; i++) {
-      const op = take(b, team), pace = plain ? 1 : b.pace, k = i % ROUNDS, count = EFFECTS[op].length, skill = 1 + (b.uses[op] = (b.uses[op] ?? k) + 1) % count;
+      const op = take(b, team), pace = plain ? 1 : b.pace, k = i % ROUNDS, count = EFFECTS[op].length, turn = b.uses[op] = (b.uses[op] ?? k) + 1, star = count > 1 && fav[op], skill = !star ? 1 + turn % count : turn % 2 ? star : 1 + (star + (turn >> 1) % (count - 1)) % count;
       const at = b.pool = plain ? 0 : Math.min(b.pool, POOL / 2), e = EFFECTS[op][skill - 1], hit = act(b, op, skill, base(skill === count ? 'wide' : 'small', PER), team);
       r.sec += SEC * pace; r.def += grace(b, team) - GRACE; r.time += b.pool - at; r.dp += hit.dp;
       r.dmg += plain ? base(skill === count ? 'wide' : 'small', PER) : hit.hits.reduce((a, x) => a + x, 0) + [1, 2, 3, 4].reduce((a) => a + stroke(b, PER * pace / 4), 0);

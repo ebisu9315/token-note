@@ -26,7 +26,7 @@ let team;
 try { team = tidy(JSON.parse(localStorage.squad ?? 'null')); } catch { team = tidy(null); }
 export const squad = () => team;
 export const saveSquad = () => { try { localStorage.squad = JSON.stringify(team); } catch {} };
-export function setSquad(next) { team = tidy(next); saveSquad(); stop(); }
+export function setSquad(next) { team = tidy(next); for (const op in decks) decks[op].left = []; saveSquad(); stop(); }
 export const members = () => team.list[team.sel].filter(Boolean);
 
 // 次の出番。同じ人の技は、全部出し切るまで繰り返さない
@@ -35,7 +35,7 @@ export function cast(op, skill) {
   const d = decks[op] ??= { left: [], last: null, form: 0 };
   let k;
   if (skill === undefined) {
-    if (!d.left.length) d.left = deck(op, d.last);
+    if (!d.left.length) d.left = deck(op, d.last, Math.random, team.skill[op]);
     k = d.last = d.left.pop();
   } else k = { skill, form: d.form++ % FORMS };
   return { op, ...k, seed: Math.floor(Math.random() * 1e6) };
@@ -51,7 +51,7 @@ export const ready = art.decode().then(() => {
 }).catch(e => console.error('演出の素材を読めませんでした', e));
 // 編成画面用。1コマを c の x,y,w,h に描く（mid = ペンと狙う先の間に寄せる）
 export function still(c, k, t, x, y, w, h, wide = 620) {
-  if (!art.naturalWidth) return;
+  if (!art.naturalWidth || w < 1 || h < 1) return; // つぶれた枠には描けない
   studio ??= { canvas: document.createElement('canvas') };
   const p = studio.painter ??= painter(studio.canvas, art);
   if (!p?.ready) return;
@@ -305,7 +305,7 @@ export function play(kind, info, low) {
   if (theme === 'ops') {
     const op = over && now ? now.op : nextUp();
     o = OPERATORS[op];
-    k = cast(op, Math.max(1, o.skills.length - 1 - (over ? 0 : Math.floor(Math.random() * 2))));
+    k = cast(op, (!over && team.skill[op]) || Math.max(1, o.skills.length - 1 - (over ? 0 : Math.floor(Math.random() * 2))));
     live = [];
     pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 };
     appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が切れる瞬間に、技が当たる

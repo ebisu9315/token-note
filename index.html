@@ -135,7 +135,8 @@
   .sqTop { flex:none; display:flex; align-items:center; gap:var(--s4); padding:var(--s4) var(--s5); }
   .sqTop button, .foot button { height:52px; color:#fff; background-color:#2f3136; box-shadow:0 2px 6px #0006; }
   .sqTop button:first-child { width:128px; } .sqTop button:is(.press,:active) { background-color:#4a4d55 !important; }
-  #sqNote, #pickNote { flex:1; word-break:keep-all; text-align:right; color:var(--ink); font-weight:600; }
+  #sqNote, #pickNote { flex:1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 var(--s4); font-size:15px; line-height:20px; color:var(--ink); font-weight:600; }
+  #pickNote .up { color:#0a5f96; } #pickNote .down { color:var(--danger); }
   #sqQuick { display:flex; align-items:center; gap:var(--s4); width:232px; padding:0; border:1px solid #fff; } #sqQuick i { display:grid; place-items:center; width:60px; height:100%; background:#0a8fdc; }
   #sqTop #sqTrash, .sqTop #sqTrash { width:64px; background-color:#7a0c10; border:1px solid #fff; }
   #sqField { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; gap:var(--s3); }
@@ -157,7 +158,8 @@
   #pickName { margin:0 var(--s5) var(--s1); font-size:22px; line-height:28px; } #pickSide p { margin:0 var(--s5) var(--s3); font-size:15px; line-height:20px; color:var(--dim); } #pickLv { font:600 34px/41px system-ui; color:#0a6fae; }
   #pickBox { position:relative; margin:0 var(--s5) var(--s3); aspect-ratio:4/3; background:#fff; border:1px solid var(--line); overflow:hidden; } #pickView { width:100%; height:100%; display:block; } #pickForm { position:absolute; left:0; bottom:0; padding:var(--s1) var(--s2); font-size:12px; line-height:16px; color:#fff; background:#2f3136; }
   #pickSkills { flex:1; min-height:0; overflow:auto; } #pickSide h3 { padding:var(--s1) var(--s5); font-size:15px; line-height:20px; color:#fff; background:#5b5d63; } #pickSkills button { display:flex; align-items:center; gap:var(--s3); width:100%; padding:var(--s2) var(--s5); text-align:left; }
-  #pickSkills canvas { flex:none; width:56px; height:56px; } #pickSkills b { display:block; font-weight:600; } #pickSkills small { font-size:12px; line-height:16px; color:var(--dim); } #pickSkills .on { box-shadow:inset 0 0 0 3px #0a8fdc; background-color:#fff; }
+  #pickSkills canvas { flex:none; width:56px; height:56px; } #pickSkills b { display:block; font-weight:600; } #pickSkills small { font-size:12px; line-height:16px; color:var(--dim); } #pickSkills .on { background-color:#fff; } #pickSkills [aria-pressed=true] { box-shadow:inset 0 0 0 3px #0a8fdc; } #pickSkills [aria-pressed=true] b::after { content:"得意技"; margin-left:var(--s2); padding:0 var(--s1); font-size:12px; color:#fff; background:#0a6fae; }
+  #pickSkills i { display:inline-block; width:16px; margin-right:var(--s1); font-style:normal; font-weight:700; text-align:center; color:#fff; background:#2f3136; } #pickStar { float:right; font-size:12px; font-weight:400; }
   #pickSide #pickSkills .talent { margin:var(--s2) var(--s5) var(--s4); font-size:12px; line-height:16px; } .talent b { color:var(--ink); }
   #pickJobs { display:grid; grid-template-columns:repeat(9,1fr); background:#2f3136; box-shadow:0 2px 6px #0006; } #pickJobs button { display:grid; justify-items:center; gap:2px; min-width:0; min-height:60px; padding:var(--s2) 0; font-size:12px; line-height:16px; color:#c3c5c9; border-bottom:4px solid #0000; } #pickJobs [aria-pressed=true] { color:#fff; font-weight:600; background-color:#4a4d55; border-color:#0a8fdc; }
   #pickList .card { background:linear-gradient(#e4e6ea 70%,#17181c 70%); }
@@ -204,8 +206,8 @@
 
   @media (max-width:1100px) { #pickList { --cw:clamp(104px,(100vw - 340px - 110px)/4,170px); grid-template-columns:repeat(4,var(--cw)); } }
   @media (max-aspect-ratio:1/1) { #sqField { flex-wrap:wrap; align-content:center; } #slots { --cw:min((100vw - 200px)/4,(100dvh - 380px)*.15); grid-template-columns:repeat(4,var(--cw)); } #sqStart { order:1; width:min(560px,84vw); height:88px; aspect-ratio:auto; display:flex; align-items:center; justify-content:center; gap:var(--s4); font-size:34px; } #sqStart br { display:none; } #sqStart span { white-space:nowrap; } #sqStart svg { width:44px; } #sqStart small { font-size:15px; } }
-  @media (max-width:839.9px) { #sqPick { grid-template-columns:288px 1fr; } #pickList { --cw:min((100vw - 288px - 88px)/3,170px); grid-template-columns:repeat(3,var(--cw)); } .foot button { width:20vw; } #squadBtn { min-width:56px; padding:0 var(--s2); } .name, #total small, #hudLabel { display:none; } #total { min-width:0; } #hud { gap:var(--s2); } #hudLine { font-size:12px; line-height:16px; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; } #usage { gap:var(--s4); } #tools #colors { margin-left:var(--s1); } }
-  @media (max-width:599.9px) { #usage { flex-wrap:wrap; gap:var(--s2) var(--s4); } #total { order:-1; } #hud { flex-basis:60%; order:-1; } #cut { top:420px; } #cut.ops { grid-template-columns:1fr; } #cols { grid-template-columns:1fr; } #cut.ops #cutMark, #sqStart small { display:none; } #sqPick { grid-template:auto auto 1fr auto / 1fr; } #pickSide { grid-row:auto; max-height:46dvh; } #pickBox { aspect-ratio:3/1; } #pickList { --cw:calc((100vw - 84px)/3); grid-template-columns:repeat(3,var(--cw)); } .sqTop { flex-wrap:wrap; gap:var(--s2); padding:var(--s3); } #sqNote { order:1; flex-basis:100%; text-align:center; } #sqQuick { flex:1; width:auto; } .sqTop button:first-child { width:64px; } .arrow { width:44px; } #slots { --cw:min((100vw - 150px)/4,(100dvh - 380px)*.15); gap:var(--s1); } #tools > :nth-child(2) { order:1; flex-basis:100%; flex-wrap:wrap; justify-content:center; } h1 { flex-basis:100%; } }
+  @media (max-width:839.9px) { .foot { flex-wrap:wrap; } #pickNote:not(:empty) { flex-basis:100%; } #sqPick { grid-template-columns:288px 1fr; } #pickList { --cw:min((100vw - 288px - 88px)/3,170px); grid-template-columns:repeat(3,var(--cw)); } .foot button { width:20vw; } #squadBtn { min-width:56px; padding:0 var(--s2); } .name, #total small, #hudLabel { display:none; } #total { min-width:0; } #hud { gap:var(--s2); } #hudLine { font-size:12px; line-height:16px; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; } #usage { gap:var(--s4); } #tools #colors { margin-left:var(--s1); } }
+  @media (max-width:599.9px) { #usage { flex-wrap:wrap; gap:var(--s2) var(--s4); } #total { order:-1; } #hud { flex-basis:60%; order:-1; } #cut { top:420px; } #cut.ops { grid-template-columns:1fr; } #cols { grid-template-columns:1fr; } #cut.ops #cutMark, #sqStart small { display:none; } #sqPick { grid-template:auto auto 1fr auto / 1fr; } #pickSide { grid-row:auto; max-height:46dvh; } #pickBox { aspect-ratio:3/1; } #pickList { --cw:calc((100vw - 84px)/3); grid-template-columns:repeat(3,var(--cw)); } .sqTop { flex-wrap:wrap; gap:var(--s2); padding:var(--s3); } #sqNote { order:1; flex-basis:100%; justify-content:center; } #pickSide { overflow:auto; } #pickSide > * { flex:none; } #pickSkills { overflow:visible; } #sqQuick { flex:1; width:auto; } .sqTop button:first-child { width:64px; } .arrow { width:44px; } #slots { --cw:min((100vw - 150px)/4,(100dvh - 380px)*.15); gap:var(--s1); } #tools > :nth-child(2) { order:1; flex-basis:100%; flex-wrap:wrap; justify-content:center; } h1 { flex-basis:100%; } }
 </style>
 </head>
 <body>
@@ -302,7 +304,7 @@
       <p>LV <span id="pickLv"></span></p>
       <p id="pickInfo"></p>
       <div id="pickBox"><canvas id="pickView" aria-hidden="true"></canvas><span id="pickForm"></span></div>
-      <h3>スキル</h3>
+      <h3>スキル<small id="pickStar">押すと得意技。2回に1回出る</small></h3>
       <div id="pickSkills"></div>
     </section>
     <div id="pickJobs" role="group" aria-label="職業でしぼる"></div>

@@ -678,10 +678,12 @@ export const OPERATORS = {
 export const FORMS = 3; // 1つのスキルにつき絵の型が3つ
 export const SLOTS = 12, SQUADS = 4;
 
-// 1人分の「スキル×型」を全部入れた山（通常攻撃は書き終わりごとに出るので入れない）。後ろから pop して使い、引き切るまで同じものは出ない
-export function deck(op, last, rand = Math.random) {
+// 1人分の「スキル×型」を全部入れた山（通常攻撃は書き終わりごとに出るので入れない）。後ろから pop して使い、引き切るまで同じものは出ない。star = 得意技の番号。あれば、ほかの技と交互に出す
+export function deck(op, last, rand = Math.random, star = 0) {
   const all = OPERATORS[op].skills.slice(1).flatMap((_, i) => Array.from({ length: FORMS }, (_, form) => ({ skill: i + 1, form })));
   for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+  const rest = all.filter(x => x.skill !== star);
+  if (star && rest.length) return rest.flatMap((x, i) => [x, { skill: star, form: i % FORMS }]);
   if (last && all.at(-1).skill === last.skill && all.some(x => x.skill !== last.skill)) { // 山の切れ目で同じスキルを続けない。技が1つしかない人は、そのまま
     const j = all.findIndex(x => x.skill !== last.skill), end = all.length - 1;
     [all[j], all[end]] = [all[end], all[j]];
@@ -707,7 +709,8 @@ export function tidy(raw) {
   const list = Array.from({ length: SQUADS }, (_, i) => seat(i));
   const names = list.map((_, i) => (typeof raw?.names?.[i] === 'string' && raw.names[i].trim().slice(0, 12)) || `編成${i + 1}`);
   const times = Object.fromEntries(Object.keys(OPERATORS).map(k => [k, Math.max(0, Math.floor(Number(raw?.times?.[k]) || 0))]));
-  return { sel: list[raw?.sel] ? Number(raw.sel) : 0, list, names, times };
+  const skill = Object.fromEntries(Object.entries(OPERATORS).map(([k, o]) => [k, Number.isInteger(raw?.skill?.[k]) && raw.skill[k] > 0 && raw.skill[k] < o.skills.length ? raw.skill[k] : 0])); // 得意技。0 = おまかせ
+  return { sel: list[raw?.sel] ? Number(raw.sel) : 0, list, names, times, skill };
 }
 
 // slot に op を入れる。すでに別の枠にいれば入れ替える。null なら外す

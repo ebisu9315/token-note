@@ -2,7 +2,7 @@
 import { OPERATORS, JOBS, SLOTS, assign, level } from './ops.js';
 import { length, peak } from './scenes.js';
 import { damage } from './core.js';
-import { EFFECTS, describe, describeTalent, tags, forecast, isArts } from './effects.js';
+import { EFFECTS, explain, describeTalent, reach, tags, forecast, isArts } from './effects.js';
 import * as fx from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -24,7 +24,7 @@ function name(c, text, y) { // 右下の名前。長ければ詰める
   do c.font = `600 ${s}px ${FONT}`; while (c.measureText(text).width > 168 && --s > 15);
   c.fillText(text, 178, y, 170);
 }
-function card(op, times) {
+function card(op, times, star) {
   const canvas = el('canvas', { width: CW * 2, height: CH * 2 }), c = canvas.getContext('2d');
   c.scale(2, 2);
   if (!op) {
@@ -58,7 +58,8 @@ function card(op, times) {
   c.fillStyle = '#0c0d10e6'; c.beginPath(); c.arc(44, 338, 38, 0, 7); c.fill();
   c.lineWidth = 3; c.strokeStyle = '#5b5d63'; c.stroke(); c.strokeStyle = '#ffd60a'; c.beginPath(); c.arc(44, 338, 38, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); c.stroke();
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillText('LV', 44, 318); c.font = `600 34px ${FONT}`; c.fillText(lv, 44, 351);
-  c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, last, 128, 306, 48, 48, 460); c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(128, 306, 48, 48);
+  c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, star || last, 128, 306, 48, 48, 460); c.strokeStyle = star ? '#ffd60a' : '#fff'; // 得意技を選んでいれば、その絵と金の枠
+  c.lineWidth = 2; c.strokeRect(128, 306, 48, 48);
   c.textAlign = 'center'; // 得意なことの印
   tags(op).forEach((t, i) => { c.fillStyle = '#17181ce6'; c.fillRect(154, 104 + i * 30, 26, 26); c.fillStyle = '#fff'; c.font = `700 19px ${FONT}`; c.fillText(t, 167, 124 + i * 30); });
   name(c, o.name, 390);
@@ -69,24 +70,24 @@ const label = op => { const o = OPERATORS[op]; return `${o.name}、${o.job}、�
 // ---------- 編成 ----------
 let pick = null; // 選択中 { slot（簡易編成なら null）, chosen: [id], focus }
 const roster = () => { const s = fx.squad(); return s.list[s.sel]; };
-const setRoster = list => { const s = fx.squad(); fx.setSquad({ ...s, list: s.list.map((l, i) => (i === s.sel ? list : l)) }); };
-const say = text => { $('sqNote').textContent = $('pickNote').textContent = text; };
+const setRoster = (list, skill = fx.squad().skill) => { const s = fx.squad(); fx.setSquad({ ...s, skill, list: s.list.map((l, i) => (i === s.sel ? list : l)) }); };
+const say = (...parts) => { for (const id of ['sqNote', 'pickNote']) $(id).replaceChildren(...parts.filter(Boolean).map(p => el('span', typeof p === 'string' ? { textContent: p } : p))); };
 
 // 編成の目安。書き続けたときに、効果のない編成と比べてどうなるか
-function outlook() {
-  const team = roster().filter(Boolean);
-  if (!team.length) return '';
-  const f = forecast(team, damage), sec = Math.round(f.def);
-  return `目安　火力 ${f.power.toFixed(1)}倍　速さ ${f.pace.toFixed(1)}倍　猶予 3分${sec ? `${sec < 0 ? '−' : '+'}${Math.abs(sec)}秒` : ''}　予備 +${Math.round(f.time)}秒/分　大技ゲージ +${Math.round(f.dp)}%/分`;
+function outlook(list, skill) {
+  const team = list.filter(Boolean);
+  if (!team.length) return {};
+  const f = forecast(team, damage, skill), sec = Math.round(f.def);
+  return { 火力: `${f.power.toFixed(1)}倍`, 速さ: `${f.pace.toFixed(1)}倍`, 猶予: `3分${sec ? `${sec < 0 ? '−' : '+'}${Math.abs(sec)}秒` : ''}`, 予備: `+${Math.round(f.time)}秒/分`, 大技ゲージ: `+${Math.round(f.dp)}%/分` };
 }
 function showMain() {
   const s = fx.squad();
   pick = null;
   cancelAnimationFrame(raf);
   $('sqMain').hidden = false; $('sqPick').hidden = true;
-  say(outlook());
+  say(...Object.entries(outlook(roster(), s.skill)).map(x => x.join(' ')));
   $('slots').replaceChildren(...roster().map((op, i) => {
-    const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.times[op]));
+    const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.times[op], s.skill[op]));
     b.setAttribute('aria-label', op ? `${i + 1}番: ${label(op)}` : `${i + 1}番: 空き。オペレーターを選ぶ`);
     return b;
   }));
@@ -113,8 +114,8 @@ const seen = new IntersectionObserver(list => { for (const { target: b, isInters
 function paint() {
   const b = due.shift();
   if (!b?.isConnected) return;
-  const id = b.dataset.id, times = fx.squad().times[id];
-  if (cards.get(id)?.times !== times) cards.set(id, { times, art: card(id, times) });
+  const id = b.dataset.id, { times, skill } = fx.squad(), key = `${times[id]} ${skill[id]}`;
+  if (cards.get(id)?.key !== key) cards.set(id, { key, art: card(id, times[id], skill[id]) });
   b.prepend(cards.get(id).art);
 }
 $('pickJobs').append(...['', ...Object.keys(JOBS)].map(job => {
@@ -130,7 +131,7 @@ function only(job) { // 職業でしぼる
 }
 function showPick(slot) {
   const now = roster();
-  pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean) };
+  pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean), skill: { ...fx.squad().skill }, was: outlook(now, fx.squad().skill) };
   pick.focus = pick.chosen[0] ?? IDS.find(id => !now.includes(id)) ?? IDS[0];
   $('sqMain').hidden = true; $('sqPick').hidden = false;
   $('pickList').replaceChildren(...IDS.map(id => {
@@ -156,6 +157,23 @@ function tap(id) {
   else { sync(moved); return say(`${SLOTS}人までです。だれかを外してから選んでください`); }
   sync(moved);
 }
+const planned = () => (pick.slot === null ? pick.chosen : assign(roster(), pick.slot, pick.chosen[0] ?? null)); // 決定したときの並び
+// 決定すると目安がどう変わるか、素質がだれに効くか
+function compare() {
+  const next = planned(), f = outlook(next, pick.skill), num = s => Number(s.replace('3分', '').replace('−', '-').replace(/[^\d.-]/g, '')), short = s => s.replace('3分', '') || '±0秒';
+  const diff = Object.keys(f).filter(k => pick.was[k] && pick.was[k] !== f[k]).map(k => { const up = num(f[k]) > num(pick.was[k]); return { className: up ? 'up' : 'down', textContent: `${k} ${short(pick.was[k]).replace(/[^\d.]+$/, '')}→${short(f[k])}${up ? '▲' : '▼'}` }; });
+  const head = pick.slot === null ? `${pick.chosen.length} / ${SLOTS}人` : pick.chosen.length ? '' : '決定すると、この枠は空きになります';
+  say(head, ...diff);
+  const now = $('pickSkills').querySelector('.reach'), team = next.filter(Boolean);
+  if (now) now.textContent = team.includes(pick.focus) ? ` → ${reach(pick.focus, team)}` : '';
+  [...$('pickSkills').querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', !!i && pick.skill[pick.focus] === i));
+}
+function star(i) { // 得意技にする。もう一度押すと、おまかせに戻る
+  const id = pick.focus;
+  if (i && OPERATORS[id].skills.length > 2) pick.skill[id] = pick.skill[id] === i ? 0 : i;
+  demo = fx.cast(id, i); demoAt = 0;
+  compare();
+}
 function sync(moved) {
   const now = roster();
   for (const b of $('pickList').children) {
@@ -165,8 +183,7 @@ function sync(moved) {
     b.querySelector('i').textContent = i >= 0 ? (pick.slot === null ? i + 1 : pick.slot + 1) : elsewhere ? `${elsewhere}番` : '';
     b.classList.toggle('elsewhere', !!elsewhere);
   }
-  say(pick.slot === null ? `${pick.chosen.length} / ${SLOTS}人` : pick.chosen.length ? '' : '決定すると、この枠は空きになります');
-  if (!moved) return;
+  if (!moved) return compare();
   const o = OPERATORS[pick.focus];
   $('pickName').textContent = o.name;
   $('pickLv').textContent = level(fx.squad().times[pick.focus]);
@@ -174,15 +191,17 @@ function sync(moved) {
   $('pickSkills').replaceChildren(...o.skills.map(([n], i) => {
     const art = el('canvas', { width: 112, height: 112 }), c = art.getContext('2d');
     c.fillStyle = '#17181c'; c.fillRect(0, 0, 112, 112); scene(c, pick.focus, i, 0, 0, 112, 112, i ? 460 : 300);
-    return el('button', { onclick: () => { demo = fx.cast(pick.focus, i); demoAt = 0; } }, art, el('span', {}, el('b', { textContent: n }), el('small', { textContent: i ? describe(EFFECTS[pick.focus][i - 1]) : '1画書き終えるごとに出る' })));
-  }), ...(describeTalent(pick.focus) ? [el('p', { className: 'talent' }, el('b', { textContent: '素質　' }), describeTalent(pick.focus))] : []));
+    return el('button', { onclick: () => star(i) }, art, el('span', {}, el('b', { textContent: n }), el('small', {}, ...(i ? explain(EFFECTS[pick.focus][i - 1]) : [['', '1画書き終えるごとに出る']]).flatMap(([m, s], j) => [j && !m ? ' / ' : ' ', m ? el('i', { textContent: m }) : '', s]))));
+  }), ...(describeTalent(pick.focus) ? [el('p', { className: 'talent' }, el('b', { textContent: '素質　' }), describeTalent(pick.focus), el('b', { className: 'reach' }))] : []));
+  $('pickStar').hidden = o.skills.length < 3;
   demo = null;
+  compare();
 }
 function preview(at) { // 選んでいる人の演出を流し続ける
   paint();
   const v = $('pickView'), c = v.getContext('2d'), w = v.clientWidth * 2, h = v.clientHeight * 2;
   if (v.width !== w || v.height !== h) { v.width = w; v.height = h; }
-  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { demo = fx.cast(pick.focus); demoAt = 0; }
+  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { demo = fx.cast(pick.focus, pick.skill[pick.focus] || undefined); demoAt = 0; }
   demoAt ||= at;
   const t = (at - demoAt) / 1000, skills = $('pickSkills').children;
   c.clearRect(0, 0, w, h);
@@ -216,6 +235,6 @@ $('sqStart').onclick = () => {
 };
 $('pickBack').onclick = $('pickNo').onclick = showMain;
 $('pickOk').onclick = () => {
-  setRoster(pick.slot === null ? pick.chosen : assign(roster(), pick.slot, pick.chosen[0] ?? null));
+  setRoster(planned(), pick.skill);
   showMain();
 };

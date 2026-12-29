@@ -91,6 +91,7 @@ test('山札: 引き切るまで同じ演出は出ず、切れ目でも同じス
   for (const op in OPERATORS) {
     assert.equal(new Set(deck(op).map(x => `${x.skill}-${x.form}`)).size, (OPERATORS[op].skills.length - 1) * FORMS);
     assert.ok(deck(op).every(x => x.skill)); // 通常攻撃は書き終わりに出すので、山には入れない
+    if (OPERATORS[op].skills.length > 2) { const d = deck(op, null, Math.random, 1).reverse(); assert.ok(d.every((x, i) => (x.skill === 1) === (i % 2 === 0)), op); assert.ok(new Set(d.map(x => `${x.skill}${x.form}`)).size === (OPERATORS[op].skills.length - 1) * FORMS); } // 得意技は1回おき。ほかの技も全部出る
     if (OPERATORS[op].skills.length > 2) for (let i = 0; i < 50; i++) assert.notEqual(deck(op, { skill: 1 }).at(-1).skill, 1);
   }
 });

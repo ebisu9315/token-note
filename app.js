@@ -1,7 +1,7 @@
 import { PAGE_W, PAGE_H, PENS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, scribbled, parseBackup, onBeat } from './core.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
-import { EFFECTS, board, reset, act, stroke, grace, life, resume, status, describe } from './effects.js';
+import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, freeze, thaw } from './effects.js';
 import { openSquad } from './squad.js';
 
 const $ = id => document.getElementById(id);
@@ -82,7 +82,7 @@ async function flush() {
     return false;
   }
 }
-const leave = () => { finish(); saveUsage(); fx.saveSquad(); flush(); };
+const leave = () => { finish(); saveUsage(); try { localStorage.combo = JSON.stringify({ run, board: freeze() }); } catch {} fx.saveSquad(); flush(); };
 document.addEventListener('visibilitychange', () => document.hidden && leave());
 addEventListener('pagehide', leave);
 
@@ -659,8 +659,14 @@ const left = ms => {
 };
 const newRun = () => ({ start: 0, last: 0, tokens: 0, strokes: 0, shown: 0, wrote: 0 }); // wrote = 前の技から書いた量
 let run = newRun();
+try { // 別のアプリを見ている間に iPad がこのアプリを閉じても、猶予が残っていればコンボを続ける
+  const c = JSON.parse(localStorage.combo);
+  if (c.run.start) thaw(c.board);
+  if (c.run.start && Date.now() - c.run.last < life(board, fx.members()) * 1000) run = { ...run, ...c.run }; else reset();
+} catch { reset(); }
 let shown = usage.total, beatTimer = 0;
-const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), status(board, fx.members()));
+const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), chips());
+const chips = () => status(board, fx.members(), run.start && !cur ? (Date.now() - run.last) / 1000 : 0);
 const wrote = () => usage.total - (usage.byPen.skill || 0); // 大技のゲージは書いた分だけでためる。技のダメージで次の技がたまると、切れ目がなくなる
 const meter = () => wrote() + usage.dp; // ゲージ = 書いた分 + 先鋒などの効果
 
@@ -747,6 +753,7 @@ function fillStats() {
     ...(page ? [['このページ', fmt(page.tokens)], ['このノート', fmt(book.tokens)]] : []), null,
     ...Object.entries(PENS).map(([k, p]) => [`${p.name} ×${p.mult}`, fmt(usage.byPen[k] || 0)]),
     ['技のダメージ', fmt(usage.byPen.skill || 0)],
+    ...(fx.current() === 'ops' && chips().length ? [null, ...chips().map(([k, v, n]) => [`${k}　${MARKS[k]}`, [v, n && `残り${n}${k === '追' ? '画' : '回'}`].filter(Boolean).join('　')])] : []), // 上のバーの印の意味
   ];
   $('stats').querySelector('dl').replaceChildren(...rows.flatMap(r => {
     if (!r) return [document.createElement('hr')];
