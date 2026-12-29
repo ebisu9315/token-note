@@ -3,6 +3,7 @@
 // 文字の帯（#cut）は紙の手前に出るので、ペンが止まったときだけ。触れたら即座に消す。
 import { PAGE_W, PAGE_H, resample, heading, flowOf, onBeat } from './core.js';
 import { OPERATORS, FORMS, deck, level, tidy } from './ops.js';
+import { board, take, peek } from './effects.js';
 import { painter } from './gl.js';
 import { SCENES, REST, draw, drawTrail, length, peak, palette } from './scenes.js';
 
@@ -26,7 +27,7 @@ try { team = tidy(JSON.parse(localStorage.squad ?? 'null')); } catch { team = ti
 export const squad = () => team;
 export const saveSquad = () => { try { localStorage.squad = JSON.stringify(team); } catch {} };
 export function setSquad(next) { team = tidy(next); saveSquad(); stop(); }
-const members = () => team.list[team.sel].filter(Boolean);
+export const members = () => team.list[team.sel].filter(Boolean);
 
 // 次の出番。同じ人の技は、全部出し切るまで繰り返さない
 const decks = {};
@@ -104,7 +105,7 @@ function aim(x, y, near, far, R, dir) {
 }
 
 // ---------- 時間を進める ----------
-let W = 0, H = 0, view = { s: 1, x: 0, y: 0 }, frame = 0, turn = 0;
+let W = 0, H = 0, view = { s: 1, x: 0, y: 0 }, frame = 0;
 let live = [];  // 出ている技 { k, t0, x, y, gx, gy（ページ座標） }。出した場所から動かさない。大きな絵がペンについてくると見苦しい
 let path = [];  // 書いた跡の点。1秒で消える
 let pen = null, dots = 0, writing = false, strong = 1, power = 0.6; // strong: 1 = ペンが止まっている、0 = 書いている
@@ -120,7 +121,7 @@ export function setPower(v) { power = v / 100; }
 const wake = () => { if (g && !frame && !calm.matches) { before = 0; frame = requestAnimationFrame(step); } };
 const REST_MS = 2450, LONG = 4500; // 技の間隔（ミリ秒）。LONG = 線を切らずに書き続けたときは、待たずに出す
 const launch = (k, near, far, R, { wait = 0, ...more } = {}) => { const front = flow * Math.max(...(more.path ?? [[pen.x]]).map(p => p[0] * flow)), [gx, gy] = aim(front, pen.y, near, far, R, more.a); live.push({ ...more, k, flow, t0: performance.now() + wait, x: pen.x, y: pen.y, gx, gy }); wake(); };
-const nextUp = () => { const m = members(); return m[turn++ % m.length]; };
+const nextUp = () => take(board, members());
 const scale = () => clamp(Math.min(W, H) / 1000, 0.55, 1.15);
 
 function appear(k) { // 編成順に1人ずつ登場する
@@ -130,11 +131,13 @@ function appear(k) { // 編成順に1人ずつ登場する
   team.times[k.op]++;
   canvas.dataset.now = `${name} ${skills[k.skill][0]} 型${k.form + 1}`;
 }
+export const casting = () => (theme === 'ops' ? now : null);
+export const tell = (k, text) => { if (now === k && text) line = text; }; // 技が当たったら、セリフを効果の説明に替える
 let onHit = () => {};
 export const hits = fn => { onHit = fn; }; // 技が当たった瞬間に呼ぶ。帯の出る大技は play() を呼んだ側が受け持つ
 function fire(more) { // 構えた技を、書いた所から出す
   const k = held, u = scale();
-  if (k && !more.grand) setTimeout(onHit, (peak(k) - 0.1) * 1000, k.skill === OPERATORS[k.op].skills.length - 1 ? 'wide' : 'small');
+  if (k && !more.grand) setTimeout(onHit, (peak(k) - 0.1) * 1000, k.skill === OPERATORS[k.op].skills.length - 1 ? 'wide' : 'small', k);
   held = null; lastCast = performance.now();
   if (k && !calm.matches && g) launch(k, 165 * u, 235 * u, 130 * u, more);
 }
@@ -152,7 +155,7 @@ function step(at) {
   live = live.filter(p => at - p.t0 < length(p.k) * 1000);
   path = path.filter(p => at - p.t0 < 1000);
   if (theme === 'ops' && pen && writing && members().length) {
-    if (!held && at - lastCast > REST_MS) appear(cast(nextUp())); // 名前とセリフは先に出し、技は書き終わりを待つ
+    if (!held && at - lastCast > REST_MS * peek(board, members()).pace) appear(cast(nextUp())); // 名前とセリフは先に出し、技は書き終わりを待つ
     else if (held && at - lastCast > LONG - REST_MS) fire(written());
   }
   if (g.fresh) mapped = g.fresh = false; // 取り上げられた描画先が戻った
@@ -249,8 +252,21 @@ const WORDS = [[3000, '爆書き！！'], [1000, '止まらない！'], [300, '�
 const SPIN = [...'·✢✳✶✻✽'];
 let badge = '', verb = VERBS[0];
 
+// いま効いている効果の印。同じ印は使い回し、新しく付いたものだけ弾ませる（index.html の #buffs i）
+function chips(list) {
+  const box = $('buffs');
+  for (const el of [...box.children]) if (!list.some(x => x[0] === el.dataset.k)) el.remove();
+  list.forEach(([k, v, n], i) => {
+    let el = [...box.children].find(x => x.dataset.k === k);
+    if (!el) { el = document.createElement('i'); el.dataset.k = k; el.append(document.createElement('b'), '', document.createElement('small')); el.firstChild.textContent = k; }
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null);
+    if (el.childNodes[1].data !== v) el.childNodes[1].data = v;
+    if (el.lastChild.textContent !== String(n)) el.lastChild.textContent = n;
+  });
+}
+
 // run = ひと続きの書き込み（なければ null）、ready = 大きな演出が待っている、five = 5時間枠の使用率
-export function hud(run, ready, five, total) {
+export function hud(run, ready, five, total, status) {
   $('usage').dataset.fx = theme;
   $('charge').style.transform = `scaleX(${theme === 'off' ? 0 : ready ? 1 : total % CHARGE / CHARGE})`;
   $('charge').classList.toggle('ready', ready);
@@ -276,6 +292,7 @@ export function hud(run, ready, five, total) {
   $('bar').style.setProperty('--fx', color);
   if (m !== badge) $('hudMark').innerHTML = badge = m;
   put('hudLabel', label); put('hudLine', text);
+  chips(theme === 'ops' ? status : []);
 }
 
 // ---------- ペンが止まったときの大きな演出 ----------

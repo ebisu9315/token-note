@@ -11,7 +11,7 @@ const BEAT = 120, STAY = 0.75; // 書いた分を足す間隔（ミリ秒）。�
 
 let pal = null, art = {}, spare = {}, wide = {}, next = null, todo = 0, cap = 0, D = 1, W = 0, H = 0, unit = 1;
 const ghost = document.createElement('canvas'), gc = ghost.getContext('2d');
-let goal = 0, rest = 1, bar = 1, places = [], chip = null, gone = null, carry = 0, spin = 1, bits = [], wave = null, punch = 0, sheen = 1, big = 1, toldAt = 0, frame = 0, before = 0;
+let goal = 0, rest = 1, bar = 1, extra = 0, stock = 0, places = [], chip = null, gone = null, carry = 0, spin = 1, bits = [], wave = null, punch = 0, sheen = 1, big = 1, toldAt = 0, frame = 0, before = 0;
 
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const mix = (a, b, k) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * k))})`; };
@@ -117,8 +117,9 @@ function draw(at) {
   big += (Math.min(size, (W / unit - 44) / w) - big) * Math.min(1, dt * 8);
   punch = still.matches || punch < 0.004 ? 0 : punch * Math.exp(-dt * 13);
   bar += rest > bar ? Math.min(rest - bar, dt * 3) : rest - bar;
+  stock += Math.max(-dt * 1.5, Math.min(dt * 1.5, extra - stock)); // 予備が増えると、仕切りが右へ動く
   sheen = Math.min(1, sheen + dt * 1.9);
-  busy ||= punch > 0 || sheen < 1 || bar < rest || Math.abs(size - big) > 0.01 && w * size < W / unit - 44;
+  busy ||= punch > 0 || sheen < 1 || bar < rest || stock !== extra || Math.abs(size - big) > 0.01 && w * size < W / unit - 44;
 
   // 描く。原点 = 数字の右下
   const base = () => c.setTransform(D * unit, 0, 0, D * unit, box.width - 30 * D * unit, (TOP + cap) * D * unit);
@@ -141,7 +142,10 @@ function draw(at) {
   if (L > 1) {
     slab(-w - 1.5, y - 1.5, L + 3, 10, mix(pal[0], '#0b0f1c', 0.62));
     const g = c.createLinearGradient(0, y, 0, y + 7); g.addColorStop(0, pal[2]); g.addColorStop(0.5, pal[1]); g.addColorStop(0.55, pal[0]); g.addColorStop(1, pal[1]);
-    slab(-w, y, L, 7, g); if (L > 12) slab(-w + L - 9, y + 1, 8, 5, '#fff');
+    slab(-w, y, L, 7, g);
+    const S = Math.min(L, w * stock); // 左端の白い部分が予備時間。猶予を使い切ってから減る
+    if (S > 3) { slab(-w + 1, y + 1, S - 2, 5, '#ffffffd9'); if (S < L) slab(-w + S - 1, y - 3, 3, 13, mix(pal[0], '#0b0f1c', 0.62)); }
+    if (L > 12) slab(-w + L - 9, y + 1, 8, 5, '#fff');
   }
 
   // 数字の後ろ: 残像、光の筋、火花
@@ -193,11 +197,11 @@ const add = () => { // たまった分を「+34」へ積む。技のダメージ
   chip ??= { n: 0, t: 0, kick: 0, z: 0 };
   chip.n += carry; chip.t = carry = 0; chip.kick = Math.max(chip.kick, 0.08);
 };
-// いまの合計、猶予の残り（0〜1）、色 [ふち, 本体, 芯]
-export function show(total, left, colors, now) {
+// いまの合計、猶予の残り（0〜1）、色 [ふち, 本体, 芯]、線のうち予備時間が占める割合
+export function show(total, left, colors, now, more = 0) {
   if ((next ?? pal).join() !== colors.slice(0, 3).join()) { next = colors.slice(0, 3); todo = 0; }
   if (total > goal && now - toldAt >= BEAT) { carry += total - goal; goal = total; toldAt = now; add(); }
-  rest = left;
+  rest = left; extra = more;
   wake();
 }
 // 1画書き終えた。間隔を待たずに足し、画ごとに小さくはねる
@@ -210,9 +214,10 @@ export function beat(total) {
   wake();
 }
 // 技が当たった。その場で足し、大きく出す
-export function hit(n, kind) {
+export function hit(n, kind, more) { // more = 連撃の2発目から。同じ「+300」に積み上げる
   goal += n;
   if (still.matches) return wake();
+  if (more && chip?.kind === kind) { chip.n += n; chip.t = 0; chip.kick = 0.35; punch = Math.max(punch, 0.09); spin = 3; spark(width() / unit / big, 4, 200); return wake(); }
   const [, , kick, bitsN] = HIT[kind];
   if (chip) drop();
   chip = { n, kind, t: 0, kick: 0.5, z: 0 };
@@ -220,7 +225,7 @@ export function hit(n, kind) {
   spark(width() / unit / big, bitsN, 170 + kick * 800); burst(0.6 + kick * 2.4);
   wake();
 }
-export function reset() { goal = carry = 0; places = []; chip = gone = null; spin = 1; bits = []; wave = null; punch = 0; rest = bar = 1; big = 1; }
+export function reset() { goal = carry = 0; places = []; chip = gone = null; spin = 1; bits = []; wave = null; punch = 0; rest = bar = 1; extra = stock = 0; big = 1; }
 export function size(w) { // 画面の幅に合わせる
   const d = Math.min(2, devicePixelRatio || 1), was = [W, D, unit].join();
   unit = w < 600 ? 0.62 : 1; W = Math.min(480, w); H = 230 * unit; D = d;

@@ -1,6 +1,7 @@
 import { PAGE_W, PAGE_H, PENS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, scribbled, parseBackup, onBeat } from './core.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
+import { EFFECTS, board, reset, act, stroke, grace, life, resume, status, describe } from './effects.js';
 import { openSquad } from './squad.js';
 
 const $ = id => document.getElementById(id);
@@ -370,20 +371,30 @@ function charge(units) {
   run.wrote += c;
 }
 // 技が当たった。書いた分とは別に、トークンを減らす
-function strike(kind) {
+function strike(kind, k) {
   if (!run.start) return;
-  const c = consume(() => drain(usage, 'skill', damage(kind, run.wrote), Date.now()));
+  const base = damage(kind, run.wrote / (k ? board.pace : 1)), left = 1 - usage.five.used / usage.max.five; // 早く出た技は、書いた量が少なくても弱くならない
+  const { hits, dp } = k ? act(board, k.op, k.skill, base, fx.members(), { left, grand: kind === 'grand' }) : { hits: [base], dp: 0 }, mine = run;
   if (kind !== 'grand') run.wrote = 0;
+  hits.forEach((n, i) => setTimeout(() => { if (run === mine) land(n, kind, i); }, i * 70));
+  if (k) fx.tell(k, describe(EFFECTS[k.op][k.skill - 1], true));
+  const was = meter();
+  usage.dp += dp / 100 * fx.CHARGE;
+  gauge(was);
+}
+function land(n, kind, i) { // 連撃の1発ぶん
+  const c = consume(() => drain(usage, 'skill', n, Date.now()));
   for (const b of bars) b.at = 0; // 次の一撃を待たずに体力へ出す
   saveUsage();
-  combo.hit(c, kind);
+  combo.hit(c, kind, i > 0);
+  if (i) return;
   if (kind === 'grand' && !still.matches) for (const b of bars) b.box.animate({ transform: ['none', 'translateX(-6px)', 'translateX(5px)', 'translateX(-3px)', 'none'] }, 260);
   if (waiting.length && !cur) setTimeout(() => { if (!cur) penRest(); }, 1500); // 技で上限に届いたら、続けて知らせる
 }
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 fx.hits(strike);
 function consume(use) {
-  const before = pct(), was = wrote(), c = use();
+  const before = pct(), was = meter(), c = use();
   burst(c, was);
   const after = pct();
   for (const [k, name] of [['five', '5時間'], ['week', '週']]) {
@@ -424,7 +435,11 @@ function finish(discard = false) {
   if (resizeLater) queueMicrotask(resized); // 線を紙に足したあとで描き直す
   clearTail();
   if (c.erasing) { if (c.changed) changed(); return syncTools(); }
-  if (!discard) { fx.lift(); combo.beat(run.tokens); }
+  if (!discard) {
+    const more = stroke(board, c.tokens);
+    if (more) consume(() => drain(usage, 'skill', more, Date.now()));
+    fx.lift(); combo.beat(run.tokens);
+  }
   page.tokens += c.tokens; // 消しても戻しても、使ったトークンは返さない
   book.tokens += c.tokens;
   const s = { pen: c.pen, color: c.color, pts: Float32Array.from(c.pts) };
@@ -642,22 +657,27 @@ const left = ms => {
   const m = Math.ceil(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}日${h % 24}時間` : h ? `${h}時間${m % 60}分` : `${m}分`;
 };
-const COMBO = 180000; // コンボの猶予。問題を考える時間は十分あり、でも3分に1度は書く
 const newRun = () => ({ start: 0, last: 0, tokens: 0, strokes: 0, shown: 0, wrote: 0 }); // wrote = 前の技から書いた量
 let run = newRun();
 let shown = usage.total, beatTimer = 0;
-const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, wrote());
+const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), status(board, fx.members()));
 const wrote = () => usage.total - (usage.byPen.skill || 0); // 大技のゲージは書いた分だけでためる。技のダメージで次の技がたまると、切れ目がなくなる
+const meter = () => wrote() + usage.dp; // ゲージ = 書いた分 + 先鋒などの効果
 
 function burst(tokens, was) {
-  run.last = Date.now();
-  run.start ||= run.last;
+  const now = Date.now();
+  if (run.start) resume(board, fx.members(), (now - run.last) / 1000);
+  run.last = now;
+  run.start ||= now;
   run.tokens += tokens;
-  if (Math.floor(wrote() / fx.CHARGE) > Math.floor(was / fx.CHARGE)) {
-    if (!ready) whenIdle(() => { const ms = showFx('skill'); if (ms) setTimeout(strike, ms, 'grand'); });
+  gauge(was);
+  beatTimer ||= setInterval(beat, 66); // 数字は毎秒15回で十分。毎フレーム書き換えると線がかくつく
+}
+function gauge(was) { // ゲージが満ちたら、次にペンが止まったときに大技を出す
+  if (Math.floor(meter() / fx.CHARGE) > Math.floor(was / fx.CHARGE)) {
+    if (!ready) whenIdle(() => { const ms = showFx('skill'), k = fx.casting(); if (ms) setTimeout(strike, ms, 'grand', k); });
     ready = true;
   }
-  beatTimer ||= setInterval(beat, 66); // 数字は毎秒15回で十分。毎フレーム書き換えると線がかくつく
 }
 function beat() {
   const ease = (from, to) => (to - from < 1 ? to : from + (to - from) * 0.4);
@@ -700,12 +720,12 @@ function glow(at) {
   if (on) glowing = requestAnimationFrame(glow);
 }
 function paint() {
-  const now = Date.now(), rest = cur && !cur.erasing ? 1 : 1 - (now - run.last) / COMBO;
-  if (run.start && rest <= 0) { toast(`コンボ終了 ${fmt(run.tokens)} tokens`); run = newRun(); combo.reset(); }
+  const now = Date.now(), team = fx.members(), all = life(board, team), rest = cur && !cur.erasing ? 1 : 1 - (now - run.last) / 1000 / all;
+  if (run.start && rest <= 0) { toast(`コンボ終了 ${fmt(run.tokens)} tokens`); run = newRun(); reset(); combo.reset(); }
   const box = $('combo');
   box.hidden = !run.start || fx.current() === 'off';
   if (!box.hidden && W) {
-    combo.show(run.tokens, rest, fx.tint(), now);
+    combo.show(run.tokens, rest, fx.tint(), now, 1 - grace(board, team) / all);
     const w = combo.width() + 30, h = combo.height();
     box.style.opacity = fx.busy((W - w - view.x) / view.s, -view.y / view.s, (W - view.x) / view.s, (h - view.y) / view.s) ? 0.3 : 1; // 字と重なったら薄くする
     const say = `コンボ ${fmt(run.tokens)}`; if (box.getAttribute('aria-label') !== say) box.setAttribute('aria-label', say);

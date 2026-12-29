@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OPERATORS } from './ops.js';
+import { damage } from './core.js';
+import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, fresh, take, peek, act, stroke, grace, life, resume, status, forecast } from './effects.js';
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
+
+test('全員の全スキルに効果と説明がある。どれも知っている言葉だけで書いてある', () => {
+  const words = ['pow', 'n', 'atk', 'vul', 'spd', 'heal', 'def', 'echo', 'bomb', 'time', 'guard', 'stop', 'sp', 'call', 'copy', 'again', 'grow', 'open', 'low', 'dp', 'cure', 'rest'], used = new Set();
+  assert.deepEqual(Object.keys(EFFECTS).sort(), Object.keys(OPERATORS).sort());
+  for (const op in OPERATORS) {
+    assert.equal(EFFECTS[op].length, OPERATORS[op].skills.length - 1, op);
+    for (const e of EFFECTS[op]) { for (const k in e) { assert.ok(words.includes(k), `${op}: ${k}`); used.add(k); } assert.ok(!/undefined|NaN|null|Infinity/.test(describe(e) + describe(e, true)), `${op}: ${describe(e)}`); }
+    assert.ok(tags(op).length <= 4);
+  }
+  assert.deepEqual(words.filter(w => !used.has(w)), []); // 使っていない仕組みを残さない
+  for (const op in TALENTS) assert.ok(OPERATORS[op] && !/undefined|NaN/.test(describeTalent(op)), op);
+});
+
+test('攻撃力と脆弱は掛け合わさり、技の回数で切れる。術だけ・職業だけの効果は、ほかの人に乗らない', () => {
+  const b = fresh(), team = ['skalter', 'suzuran', 'chen', 'ifrit', 'kroos'];
+  act(b, 'skalter', 3, 0, team); act(b, 'suzuran', 3, 0, team); // 攻撃力+80%（4回）と、受けるダメージ+50%（6回）+ 足止め2回
+  near(all(act(b, 'kroos', 1, 100, team)), 100 * 1.5 * 1.8 * 1.5);
+  for (let i = 0; i < 9; i++) act(b, 'kroos', 1, 100, team);
+  near(all(act(b, 'kroos', 1, 100, team)), 150);
+  const c = fresh(); act(c, 'saria', 3, 0, ['saria']);
+  near(all(act(c, 'chen', 1, 100, [])), 170); near(all(act(c, 'hoolheyak', 2, 100, [])), 100 * 2.4 * 1.55);
+  near(all(act(fresh(), 'skadi', 1, 100, ['skadi'])), 100 * 1.45 * 1.16); // 素質
+});
+
+test('足止めの間は、味方の効果の残り回数が減らない', () => {
+  const b = fresh();
+  act(b, 'skalter', 3, 0, []); act(b, 'mostima', 2, 0, []);
+  const left = () => b.buffs.find(x => x.key === 'atk').left, was = left();
+  for (let i = 0; i < 4; i++) act(b, 'kroos', 1, 1, []);
+  assert.equal(left(), was); act(b, 'kroos', 1, 1, []); assert.equal(left(), was - 1);
+});
+
+test('出番: 枠の順に回り、続けて出る・呼ぶ・もう一度・休みが効く', () => {
+  const b = fresh(), team = ['gladiia', 'chen', 'surtr', 'amiya'], go = () => take(b, team);
+  assert.equal(go(), 'gladiia'); act(b, 'gladiia', 1, 1, team);
+  assert.ok(peek(b, team).pace < 0.45); assert.equal(go(), 'chen'); assert.ok(peek(b, team).pace > 0.5); // すぐ続くのは1人だけ
+  assert.equal(go(), 'surtr'); act(b, 'surtr', 1, 1, team);
+  assert.equal(go(), 'amiya'); act(b, 'amiya', 3, 1, team);
+  assert.equal(go(), 'gladiia');
+  assert.equal(go(), 'surtr'); act(b, 'surtr', 1, 1, team); // 3回あとに呼び戻された番。ここでは次を予約しない
+  assert.deepEqual([go(), go(), go(), go()], ['chen', 'surtr', 'gladiia', 'chen']); // アーミヤは反動で休み
+  const c = fresh(), t2 = ['exualter', 'eyja', 'chen']; take(c, t2); act(c, 'exualter', 3, 1, t2);
+  assert.deepEqual([take(c, t2), take(c, t2)], ['chen', 'eyja']);
+  const d = fresh(); for (let i = 0; i < 5; i++) { assert.equal(take(d, ['amiya']), 'amiya'); act(d, 'amiya', 3, 1, ['amiya']); } // 1人編成で休んでも止まらない
+});
+
+test('時間: 猶予・予備・踏みとどまりの順に使い、書くと猶予だけ戻る。考えられる時間は2分を切らない', () => {
+  const b = fresh(), team = ['skadi'];
+  act(b, 'nightingale', 2, 0, team); // 予備+10秒、踏みとどまる1回
+  assert.equal(life(b, team), GRACE + 10 + 60);
+  resume(b, team, 170); assert.equal(b.pool, 10); resume(b, team, 185); assert.equal(b.pool, 5); assert.equal(b.guard, 1);
+  resume(b, team, 200); assert.deepEqual([b.pool, b.guard], [0, 0]);
+  act(b, 'surtr', 3, 0, team); act(b, 'silverash', 3, 0, team); assert.ok(grace(b, team) >= 120);
+  for (let i = 0; i < 40; i++) act(b, 'ansel', 1, 0, team); assert.equal(b.pool, 420);
+});
+
+test('爆弾・追加ダメージ・コピー・使うほど強い', () => {
+  const b = fresh();
+  act(b, 'w', 2, 0, []); act(b, 'kroos', 1, 100, []); const r = act(b, 'kroos', 1, 100, []);
+  assert.equal(r.hits.length, 3); near(r.hits[2], 300 * 0.4);
+  const c = fresh(); act(c, 'thorns', 2, 0, []); for (let i = 0; i < 20; i++) near(stroke(c, 10), 6); assert.equal(stroke(c, 10), 0);
+  const d = fresh(); act(d, 'saileach', 2, 0, []); const m = act(d, 'muelsyse', 2, 0, []); assert.equal(m.dp, 18); assert.equal(d.pool, 30);
+  const e = fresh(), x = all(act(e, 'thorns', 3, 100, [])); assert.ok(all(act(e, 'thorns', 3, 100, [])) > x * 1.3);
+});
+
+test('どの編成でも、火力の目安は行きすぎない', () => {
+  const ids = Object.keys(OPERATORS), rnd = (() => { let s = 7; return () => (s = s * 16807 % 2147483647) / 2147483647; })();
+  for (let i = 0; i < 60; i++) {
+    const team = [...ids].sort(() => rnd() - 0.5).slice(0, 1 + i % 12), f = forecast(team, damage);
+    assert.ok(Object.values(f).every(Number.isFinite) && f.power > 0.2 && f.power < 8 && f.pace >= 1 && f.pace < 3, JSON.stringify([team, f]));
+  }
+  const b = fresh(); for (const op of ids) { act(b, op, 1, 1, ids); assert.ok(status(b, ids).every(s => s.length === 3 && !/NaN|Inf|undef/.test(s.join()))); }
+});

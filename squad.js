@@ -1,6 +1,8 @@
 // 編成画面。並びと操作は本家の編成画面とオペレーター選択画面に合わせ、絵は自前で描く。
 import { OPERATORS, JOBS, SLOTS, assign, level } from './ops.js';
 import { length, peak } from './scenes.js';
+import { damage } from './core.js';
+import { EFFECTS, describe, describeTalent, tags, forecast, isArts } from './effects.js';
 import * as fx from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -57,6 +59,8 @@ function card(op, times) {
   c.lineWidth = 3; c.strokeStyle = '#5b5d63'; c.stroke(); c.strokeStyle = '#ffd60a'; c.beginPath(); c.arc(44, 338, 38, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); c.stroke();
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillText('LV', 44, 318); c.font = `600 34px ${FONT}`; c.fillText(lv, 44, 351);
   c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, last, 128, 306, 48, 48, 460); c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(128, 306, 48, 48);
+  c.textAlign = 'center'; // 得意なことの印
+  tags(op).forEach((t, i) => { c.fillStyle = '#17181ce6'; c.fillRect(154, 104 + i * 30, 26, 26); c.fillStyle = '#fff'; c.font = `700 19px ${FONT}`; c.fillText(t, 167, 124 + i * 30); });
   name(c, o.name, 390);
   return canvas;
 }
@@ -68,12 +72,19 @@ const roster = () => { const s = fx.squad(); return s.list[s.sel]; };
 const setRoster = list => { const s = fx.squad(); fx.setSquad({ ...s, list: s.list.map((l, i) => (i === s.sel ? list : l)) }); };
 const say = text => { $('sqNote').textContent = $('pickNote').textContent = text; };
 
+// 編成の目安。書き続けたときに、効果のない編成と比べてどうなるか
+function outlook() {
+  const team = roster().filter(Boolean);
+  if (!team.length) return '';
+  const f = forecast(team, damage), sec = Math.round(f.def);
+  return `目安　火力 ${f.power.toFixed(1)}倍　速さ ${f.pace.toFixed(1)}倍　猶予 3分${sec ? `${sec < 0 ? '−' : '+'}${Math.abs(sec)}秒` : ''}　予備 +${Math.round(f.time)}秒/分　大技ゲージ +${Math.round(f.dp)}%/分`;
+}
 function showMain() {
   const s = fx.squad();
   pick = null;
   cancelAnimationFrame(raf);
   $('sqMain').hidden = false; $('sqPick').hidden = true;
-  say('');
+  say(outlook());
   $('slots').replaceChildren(...roster().map((op, i) => {
     const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.times[op]));
     b.setAttribute('aria-label', op ? `${i + 1}番: ${label(op)}` : `${i + 1}番: 空き。オペレーターを選ぶ`);
@@ -159,12 +170,12 @@ function sync(moved) {
   const o = OPERATORS[pick.focus];
   $('pickName').textContent = o.name;
   $('pickLv').textContent = level(fx.squad().times[pick.focus]);
-  $('pickInfo').textContent = `${'★'.repeat(o.star)}　${o.job}　出番 ${fx.squad().times[pick.focus].toLocaleString('ja-JP')}回`;
-  $('pickSkills').replaceChildren(...o.skills.map(([n, shout], i) => {
+  $('pickInfo').textContent = `${'★'.repeat(o.star)}　${o.job}・${isArts(pick.focus) ? '術' : '物理'}　出番 ${fx.squad().times[pick.focus].toLocaleString('ja-JP')}回`;
+  $('pickSkills').replaceChildren(...o.skills.map(([n], i) => {
     const art = el('canvas', { width: 112, height: 112 }), c = art.getContext('2d');
     c.fillStyle = '#17181c'; c.fillRect(0, 0, 112, 112); scene(c, pick.focus, i, 0, 0, 112, 112, i ? 460 : 300);
-    return el('button', { onclick: () => { demo = fx.cast(pick.focus, i); demoAt = 0; } }, art, el('span', {}, el('b', { textContent: n }), el('small', { textContent: shout ? `「${shout}」` : '3つの型' })));
-  }));
+    return el('button', { onclick: () => { demo = fx.cast(pick.focus, i); demoAt = 0; } }, art, el('span', {}, el('b', { textContent: n }), el('small', { textContent: i ? describe(EFFECTS[pick.focus][i - 1]) : '1画書き終えるごとに出る' })));
+  }), ...(describeTalent(pick.focus) ? [el('p', { className: 'talent' }, el('b', { textContent: '素質　' }), describeTalent(pick.focus))] : []));
   demo = null;
 }
 function preview(at) { // 選んでいる人の演出を流し続ける
@@ -176,7 +187,7 @@ function preview(at) { // 選んでいる人の演出を流し続ける
   const t = (at - demoAt) / 1000, skills = $('pickSkills').children;
   c.clearRect(0, 0, w, h);
   if (t < length(demo)) fx.still(c, demo, t, 0, 0, w, h, 640);
-  for (let i = 0; i < skills.length; i++) skills[i].classList.toggle('on', i === demo.skill);
+  for (let i = 0; i < OPERATORS[demo.op].skills.length; i++) skills[i].classList.toggle('on', i === demo.skill);
   $('pickForm').textContent = `${OPERATORS[demo.op].skills[demo.skill][0]}　型${demo.form + 1}`;
   raf = requestAnimationFrame(preview);
 }

@@ -21,7 +21,7 @@ export const inkCost = (pen, units, p) =>
   units * MM_PER_UNIT * (PENS[pen].width(p) / PENS[pen].base) * PENS[pen].mult;
 
 export const newUsage = () => ({
-  total: 0, mm: 0, extra: 0, byPen: {}, days: {},
+  total: 0, mm: 0, extra: 0, dp: 0, byPen: {}, days: {}, // dp = 技の効果で大技ゲージに足した分
   max: { five: 88000, week: 440000 },
   five: { start: 0, used: 0 },
   week: { start: 0, used: 0 },
@@ -43,8 +43,8 @@ export function spend(u, pen, units, p, now) {
   return drain(u, pen, inkCost(pen, units, p), now);
 }
 
-// 技のダメージ。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
-export const damage = (kind, wrote) => (kind === 'grand' ? 1500 : kind === 'wide' ? Math.min(1000, Math.max(150, wrote * 1.5)) : Math.min(300, Math.max(50, wrote * 0.5)));
+// 技のもとのダメージ。これにスキルの威力と編成の効果が掛かる（effects.js の act）。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
+export const damage = (kind, wrote) => (kind === 'grand' ? 1000 : kind === 'wide' ? Math.min(400, Math.max(60, wrote * 0.6)) : Math.min(120, Math.max(20, wrote * 0.2)));
 
 // トークンを減らす。by = ペンの名前か 'skill'
 export function drain(u, by, cost, now) {
@@ -149,7 +149,7 @@ export function parseBackup(text) {
   });
   const u = d.usage, usage = newUsage();
   if (u && typeof u === 'object') {
-    for (const k of ['total', 'mm', 'extra']) usage[k] = num(u[k]);
+    for (const k of ['total', 'mm', 'extra', 'dp']) usage[k] = num(u[k]);
     for (const k of ['byPen', 'days'])
       for (const [n, v] of Object.entries(u[k] || {})) usage[k][n] = num(v);
     for (const k in WINDOWS) {
