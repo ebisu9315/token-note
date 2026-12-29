@@ -1,0 +1,198 @@
+// 画面に依存しない計算だけを置く（core.test.js で検証）
+
+export const PAGE_W = 800;
+export const PAGE_H = 1131; // A4比
+const MM_PER_UNIT = 210 / PAGE_W;
+
+// base = 筆圧0.5のときの太さ。ここを基準に、強く書くほど消費が増える
+export const PENS = {
+  ball: { name: 'ボールペン', mult: 1, base: 2, width: () => 2 },
+  fountain: { name: '万年筆', mult: 3, base: 2.25, width: p => 1 + 2.5 * p },
+  brush: { name: '筆', mult: 10, base: 7.5, width: p => 1 + 13 * p },
+};
+
+export const WINDOWS = { five: 5 * 3600e3, week: 7 * 86400e3 };
+
+// 0.25刻みに丸めると同じ太さが続き、まとめて描けるので再描画が速い
+export const widthOf = (pen, p) => Math.round(PENS[pen].width(p) * 4) / 4;
+
+// 1 token = ボールペンで紙の上を1mm
+export const inkCost = (pen, units, p) =>
+  units * MM_PER_UNIT * (PENS[pen].width(p) / PENS[pen].base) * PENS[pen].mult;
+
+export const newUsage = () => ({
+  total: 0, mm: 0, extra: 0, byPen: {}, days: {},
+  max: { five: 88000, week: 440000 },
+  five: { start: 0, used: 0 },
+  week: { start: 0, used: 0 },
+});
+
+export function dayKey(t) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// 期限が過ぎた枠を全回復させる
+export function roll(u, now) {
+  for (const k in WINDOWS)
+    if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0 };
+}
+
+export function spend(u, pen, units, p, now) {
+  u.mm += units * MM_PER_UNIT;
+  return drain(u, pen, inkCost(pen, units, p), now);
+}
+
+// 技のダメージ。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
+export const damage = (kind, wrote) => (kind === 'grand' ? 1500 : kind === 'wide' ? Math.min(1000, Math.max(150, wrote * 1.5)) : Math.min(300, Math.max(50, wrote * 0.5)));
+
+// トークンを減らす。by = ペンの名前か 'skill'
+export function drain(u, by, cost, now) {
+  roll(u, now);
+  let over = 0;
+  for (const k in WINDOWS) {
+    u[k].start ||= now; // 枠は最初の一画から始まる
+    u[k].used += cost;
+    over = Math.max(over, Math.min(cost, u[k].used - u.max[k]));
+  }
+  u.extra += over;
+  u.total += cost;
+  u.byPen[by] = (u.byPen[by] || 0) + cost;
+  const d = dayKey(now);
+  u.days[d] = (u.days[d] || 0) + cost;
+  return cost;
+}
+
+// 点(x,y)から半径r以内を線が通るか。pts = [x, y, 筆圧, ...]
+export function hits(pts, x, y, r) {
+  for (let i = 0; i < pts.length; i += 3) {
+    const j = Math.max(0, i - 3);
+    const ax = pts[j], ay = pts[j + 1], dx = pts[i] - ax, dy = pts[i + 1] - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    if ((ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2 <= r * r) return true;
+  }
+  return false;
+}
+
+// ぐちゃぐちゃ書きなら、塗りつぶしたとみなす半径を返す。違えば0
+function scribbleReach(pts) {
+  const n = pts.length / 3;
+  let len = 0, mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
+  for (let i = 0; i < pts.length; i += 3) {
+    if (i) len += Math.hypot(pts[i] - pts[i - 3], pts[i + 1] - pts[i - 2]);
+    mx += pts[i] / n; my += pts[i + 1] / n;
+  }
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = pts[i] - mx, y = pts[i + 1] - my;
+    xx += x * x / n; yy += y * y / n; xy += x * y / n;
+  }
+  // 一番薄い向きの厚み。約2mm未満は、同じ線をなぞって太くする動き
+  if (Math.sqrt(12 * Math.max(0, (xx + yy) / 2 - Math.hypot((xx - yy) / 2, xy))) < 8) return 0;
+  for (const a of [0, Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) { // 往復の向きを4方向で探す
+    const c = Math.cos(a), s = Math.sin(a), us = [], vs = [];
+    for (let i = 0; i < pts.length; i += 3) {
+      us.push(pts[i] * c + pts[i + 1] * s);
+      vs.push(pts[i + 1] * c - pts[i] * s);
+    }
+    const u0 = Math.min(...us), v0 = Math.min(...vs), w = Math.max(...us) - u0, h = Math.max(...vs) - v0;
+    if (w < 12) continue; // 小さな点の塗り
+    let turns = 0, dir = 0, edge = us[0];
+    for (const u of us) {
+      if ((u - edge) * dir > 0) edge = u;
+      else if (Math.abs(u - edge) > w * 0.3) { if (dir) turns++; dir = Math.sign(u - edge); edge = u; }
+    }
+    if (turns < 4 || turns * w * h / len ** 2 > 0.3) continue; // 往復が少ない、または波線のように隙間が広い。実機で消えにくければ0.3を上げる
+    const r = w * h / len + 3, u = u0 + w / 2, v = v0 + h / 2;
+    if (hits(pts, u * c - v * s, u * s + v * c, r)) return r; // 真ん中が空なら、塗りではなく丸囲み
+  }
+  return 0;
+}
+
+// ぐちゃぐちゃ書きで消える線の集まり。4割以上覆われた線だけ消す
+export function scribbled(pts, strokes) {
+  const gone = new Set(), r = scribbleReach(pts);
+  if (!r) return gone;
+  const xs = [], ys = [];
+  for (let i = 0; i < pts.length; i += 3) { xs.push(pts[i]); ys.push(pts[i + 1]); }
+  const x0 = Math.min(...xs) - 2, x1 = Math.max(...xs) + 2, y0 = Math.min(...ys) - 2, y1 = Math.max(...ys) + 2; // 隣の文字を巻き込まない
+  for (const s of strokes) {
+    let n = 0;
+    for (let i = 0; i < s.pts.length; i += 3) {
+      const x = s.pts[i], y = s.pts[i + 1];
+      if (x > x0 && x < x1 && y > y0 && y < y1 && hits(pts, x, y, r)) n++;
+    }
+    if (n * 3 >= s.pts.length * 0.4) gone.add(s);
+  }
+  return gone;
+}
+
+// バックアップは外から来るファイルなので、形を確かめてから取り込む
+export function parseBackup(text) {
+  const d = JSON.parse(text);
+  const bad = () => { throw new Error('トークンノートのバックアップではありません'); };
+  if (d?.app !== 'token-note' || !Array.isArray(d.books) || !Array.isArray(d.pages)) bad();
+  const num = v => (Number.isFinite(v) && v >= 0 ? v : 0);
+  const pages = d.pages.map(p => {
+    if (typeof p?.id !== 'string' || !Array.isArray(p.strokes)) bad();
+    return {
+      id: p.id, tokens: num(p.tokens),
+      strokes: p.strokes.map(s => {
+        if (!Object.hasOwn(PENS, s?.pen) || !Array.isArray(s.pts) || !s.pts.length || s.pts.length % 3 || !s.pts.every(Number.isFinite)) bad();
+        return { pen: s.pen, color: String(s.color), pts: Float32Array.from(s.pts) };
+      }),
+    };
+  });
+  const ids = new Set(pages.map(p => p.id));
+  const books = d.books.map(b => {
+    if (typeof b?.id !== 'string' || !Array.isArray(b.pages) || !b.pages.length || !b.pages.every(i => ids.has(i))) bad();
+    return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages };
+  });
+  const u = d.usage, usage = newUsage();
+  if (u && typeof u === 'object') {
+    for (const k of ['total', 'mm', 'extra']) usage[k] = num(u[k]);
+    for (const k of ['byPen', 'days'])
+      for (const [n, v] of Object.entries(u[k] || {})) usage[k][n] = num(v);
+    for (const k in WINDOWS) {
+      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used) };
+      usage.max[k] = num(u.max?.[k]) || usage.max[k];
+    }
+  }
+  return { books, pages, usage };
+}
+
+// 演出が書いた線をなぞるための形。[x, y] の並びの終わり max 分を、等間隔の n 点にならす
+export function resample(pts, max, n) {
+  const out = [pts[pts.length - 1]], len = i => Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let all = 0;
+  for (let i = pts.length - 1; i > 0; i--) all += len(i);
+  const gap = Math.min(all, max) / (n - 1);
+  let need = gap;
+  for (let i = pts.length - 1; i > 0 && gap && out.length < n; i--) {
+    const l = len(i);
+    for (; need <= l + 1e-6 && l && out.length < n; need += gap) out.push([0, 1].map(k => pts[i][k] + (pts[i - 1][k] - pts[i][k]) * Math.min(1, need / l)));
+    need -= l;
+  }
+  while (out.length < n) out.push(out[out.length - 1]);
+  return out.reverse();
+}
+// 書き進む向き。marks = 直前の線 [中心x, 中心y, 大きさ]（古い順）。右へ進めば 1、左へ進めば -1。縦書きは行が右から左へ並ぶので -1。はっきりしなければ old のまま
+export function flowOf(marks, old) {
+  const z = marks.map(m => m[2]).sort((a, b) => a - b)[marks.length >> 1];
+  let sx = 0, sy = 0;
+  for (let i = 1; i < marks.length; i++) {
+    const dx = marks[i][0] - marks[i - 1][0], dy = marks[i][1] - marks[i - 1][1];
+    if (Math.hypot(dx, dy) > z * 7 || (Math.abs(dx) > z && Math.abs(dy) > z * 1.2)) continue; // 改行や、離れた所への移動
+    sx += dx; sy += dy;
+  }
+  if (Math.abs(sx) > z * 2.5 && Math.abs(sx) > Math.abs(sy)) return Math.sign(sx);
+  return sy > z * 5 && Math.abs(sx) < sy * 0.3 ? -1 : old;
+}
+// 線を払った向き。丸く閉じた線（両端が tiny より近い）は、書き終わりの向き
+export function heading(P, tiny) {
+  const n = P.length - 1, q = Math.hypot(P[n][0] - P[0][0], P[n][1] - P[0][1]) < tiny ? Math.max(0, n - 3) : 0;
+  return Math.atan2(P[n][1] - P[q][1], P[n][0] - P[q][0]);
+}
+
+// 演出を描くコマかどうか。画面が毎秒120回でも描くのは60回までにして、電池を守る。同じコマに呼んだ側は、そろって描くか休む
+export const pace = () => { let last = -1e9; return at => { if (at !== last && at - last < 11) return false; last = at; return true; }; };
+export const onBeat = pace();

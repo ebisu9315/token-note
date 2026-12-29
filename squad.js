@@ -1,0 +1,210 @@
+// 編成画面。並びと操作は本家の編成画面とオペレーター選択画面に合わせ、絵は自前で描く。
+import { OPERATORS, JOBS, SLOTS, assign, level } from './ops.js';
+import { length, peak } from './scenes.js';
+import * as fx from './fx.js';
+
+const $ = id => document.getElementById(id);
+const IDS = Object.keys(JOBS).flatMap(j => Object.keys(OPERATORS).filter(id => OPERATORS[id].job === j)); // 選ぶ画面は職業の順に並べる
+const FONT = '"Hiragino Sans","Yu Gothic UI",system-ui,sans-serif', EN = '"Avenir Next Condensed",Bahnschrift,system-ui,sans-serif';
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+// ---------- カードの絵（186×400を基準に描く） ----------
+const CW = 186, CH = 400;
+function poly(c, color, ...p) { c.fillStyle = color; c.beginPath(); for (let i = 0; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.fill(); }
+function icon(c, d, x, y, s, color, w = 2) {
+  c.save(); c.translate(x, y); c.scale(s / 24, s / 24);
+  c.strokeStyle = color; c.lineWidth = w; c.lineCap = c.lineJoin = 'round'; c.stroke(new Path2D(d)); c.restore();
+}
+const scene = (c, op, skill, x, y, w, h, wide) => { const k = { op, skill, form: 0, seed: 11 }; fx.still(c, k, peak(k), x, y, w, h, wide); }; // 演出の1コマを枠の中に描く
+function name(c, text, y) { // 右下の名前。長ければ詰める
+  c.fillStyle = '#fff'; c.textAlign = 'right';
+  let s = 23;
+  do c.font = `600 ${s}px ${FONT}`; while (c.measureText(text).width > 168 && --s > 15);
+  c.fillText(text, 178, y, 170);
+}
+function card(op, times) {
+  const canvas = el('canvas', { width: CW * 2, height: CH * 2 }), c = canvas.getContext('2d');
+  c.scale(2, 2);
+  if (!op) {
+    poly(c, '#17181cd9', 0, 0, 96, 0, 0, 44); poly(c, '#5b5d63', 6, 6, 40, 6, 40, 38, 6, 38);
+    poly(c, '#c3c5c9', 6, 124, 178, 44, 178, 384, 6, 384); poly(c, '#a6a8ae', 6, 124, 150, 57, 60, 384, 6, 384);
+    poly(c, '#7fbdd8', 128, 160, 136, 160, 142, 206, 134, 262, 112, 330, 100, 330, 124, 260, 133, 206); poly(c, '#fff', 142, 160, 178, 160, 178, 360, 112, 336, 138, 264, 146, 206);
+    poly(c, '#fff', 86, 150, 94, 150, 94, 238, 86, 238); poly(c, '#fff', 46, 190, 134, 190, 134, 198, 46, 198);
+    poly(c, '#17181c', 0, 268, CW, 345, CW, CH, 90, CH, 0, 362);
+    c.save(); c.translate(8, 318); c.rotate(0.39); c.fillStyle = '#5b5d63'; c.font = `800 24px ${EN}`; c.fillText('TOKEN NOTE', 0, 0); c.restore();
+    return canvas;
+  }
+  const o = OPERATORS[op], [dark, mid, light] = o.pal, last = o.skills.length - 1, lv = level(times);
+  const g = c.createLinearGradient(0, 0, 0, 340);
+  g.addColorStop(0, '#f7f8fa'); g.addColorStop(0.5, light); g.addColorStop(1, mid);
+  c.fillStyle = g; c.fillRect(0, 0, CW, CH);
+  poly(c, '#ffffff80', 0, 90, CW, 0, CW, 60, 0, 190);
+  c.fillStyle = o.star > 5 ? '#ffd23f' : '#fff3c4'; // レア度の色の網点
+  for (let y = 0; y < 14; y++) for (let x = 0; x < 24; x++) { c.beginPath(); c.arc(x * 8 + (y % 2) * 4, 238 + y * 8, 0.6 + y * 0.2, 0, 7); c.fill(); }
+  scene(c, op, last, 0, 0, CW, 345, 430);
+  icon(c, o.icon, 26, 82, 134, '#fff', 3.4); icon(c, o.icon, 26, 82, 134, dark, 1.7);
+  poly(c, mid, 0, 258, CW, 335, CW, 345, 0, 268); poly(c, '#17181c', 0, 268, CW, 345, CW, CH, 0, CH);
+  c.fillStyle = '#2b2622'; c.fillRect(0, 0, 46, 46); icon(c, JOBS[o.job], 9, 9, 28, '#fff', 2.4);
+  for (let i = 0; i < o.star; i++) { // 星
+    c.fillStyle = '#ffd60a'; c.strokeStyle = '#6b4e00'; c.lineWidth = 1; c.beginPath();
+    for (let s = 0; s < 10; s++) { const q = s % 2 ? 4 : 9, a = -Math.PI / 2 + s * Math.PI / 5; c.lineTo(62 + i * 17 + q * Math.cos(a), 15 + q * Math.sin(a)); }
+    c.closePath(); c.fill(); c.stroke();
+  }
+  const rank = lv >= 50 ? 2 : lv >= 20 ? 1 : 0; // 昇進の羽
+  for (let i = 0; i < rank; i++) { c.save(); c.shadowColor = '#000'; c.shadowBlur = 6; icon(c, 'M2 6c4 6 7 7 10 7s6-1 10-7M2 11c4 4 7 5 10 5s6-1 10-5', 18, 242 + i * 13, 52, '#fff', 2.4); c.restore(); }
+  const from = (lv - 1) ** 2, prog = lv >= 90 ? 1 : (times - from) / (lv ** 2 - from); // 次のLVまで
+  c.fillStyle = '#0c0d10e6'; c.beginPath(); c.arc(44, 338, 38, 0, 7); c.fill();
+  c.lineWidth = 3; c.strokeStyle = '#5b5d63'; c.stroke(); c.strokeStyle = '#ffd60a'; c.beginPath(); c.arc(44, 338, 38, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); c.stroke();
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillText('LV', 44, 318); c.font = `600 34px ${FONT}`; c.fillText(lv, 44, 351);
+  c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, last, 128, 306, 48, 48, 460); c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(128, 306, 48, 48);
+  name(c, o.name, 390);
+  return canvas;
+}
+const label = op => { const o = OPERATORS[op]; return `${o.name}、${o.job}、レベル${level(fx.squad().times[op])}`; };
+
+// ---------- 編成 ----------
+let pick = null; // 選択中 { slot（簡易編成なら null）, chosen: [id], focus }
+const roster = () => { const s = fx.squad(); return s.list[s.sel]; };
+const setRoster = list => { const s = fx.squad(); fx.setSquad({ ...s, list: s.list.map((l, i) => (i === s.sel ? list : l)) }); };
+const say = text => { $('sqNote').textContent = $('pickNote').textContent = text; };
+
+function showMain() {
+  const s = fx.squad();
+  pick = null;
+  cancelAnimationFrame(raf);
+  $('sqMain').hidden = false; $('sqPick').hidden = true;
+  say('');
+  $('slots').replaceChildren(...roster().map((op, i) => {
+    const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.times[op]));
+    b.setAttribute('aria-label', op ? `${i + 1}番: ${label(op)}` : `${i + 1}番: 空き。オペレーターを選ぶ`);
+    return b;
+  }));
+  $('sqTabs').replaceChildren(...s.names.map((n, i) => {
+    const on = i === s.sel, b = el('button', { textContent: n, onclick: () => (on ? rename() : go(i)) });
+    if (on) { b.setAttribute('aria-current', 'true'); b.setAttribute('aria-label', `${n}。名前を変える`); b.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24"><path d="M5 19l1-5L16 4l4 4L10 18zM4 22h16"/></svg>'); }
+    return b;
+  }));
+}
+const go = i => { fx.setSquad({ ...fx.squad(), sel: (i + fx.squad().names.length) % fx.squad().names.length }); showMain(); };
+function rename() {
+  const s = fx.squad(), n = prompt('編成の名前（12文字まで）', s.names[s.sel]);
+  if (n === null) return;
+  fx.setSquad({ ...s, names: s.names.map((x, i) => (i === s.sel ? n : x)) });
+  showMain();
+}
+
+// ---------- オペレーター選択 ----------
+let raf = 0, demo = null, demoAt = 0;
+// カードは1枚描くのが重い（54枚まとめてだと画面が固まる）。見える所に来たものだけを、1コマに1枚ずつ描き、出番が変わるまで使い回す
+const cards = new Map();
+let due = [];
+const seen = new IntersectionObserver(list => { for (const { target: b, isIntersecting } of list) if (isIntersecting) { seen.unobserve(b); due.push(b); } }, { root: $('pickScroll'), rootMargin: '200px' });
+function paint() {
+  const b = due.shift();
+  if (!b?.isConnected) return;
+  const id = b.dataset.id, times = fx.squad().times[id];
+  if (cards.get(id)?.times !== times) cards.set(id, { times, art: card(id, times) });
+  b.prepend(cards.get(id).art);
+}
+$('pickJobs').append(...['', ...Object.keys(JOBS)].map(job => {
+  const b = el('button', { onclick: () => only(job) }, job || '全て');
+  b.dataset.job = job;
+  b.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24"><path d="${JOBS[job] ?? 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'}"/></svg>`);
+  return b;
+}));
+function only(job) { // 職業でしぼる
+  for (const b of $('pickJobs').children) b.setAttribute('aria-pressed', b.dataset.job === job);
+  for (const b of $('pickList').children) b.hidden = !!job && OPERATORS[b.dataset.id].job !== job;
+  $('pickScroll').scrollTop = 0;
+}
+function showPick(slot) {
+  const now = roster();
+  pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean) };
+  pick.focus = pick.chosen[0] ?? IDS.find(id => !now.includes(id)) ?? IDS[0];
+  $('sqMain').hidden = true; $('sqPick').hidden = false;
+  $('pickList').replaceChildren(...IDS.map(id => {
+    const b = el('button', { className: 'card', onclick: () => tap(id) }, el('i'));
+    b.dataset.id = id;
+    return b;
+  }));
+  due = [];
+  seen.disconnect();
+  for (const b of $('pickList').children) seen.observe(b);
+  only('');
+  sync(true);
+  $('pickList').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(preview);
+}
+function tap(id) {
+  const on = pick.chosen.includes(id), moved = pick.focus !== id;
+  pick.focus = id;
+  if (pick.slot !== null) pick.chosen = on ? [] : [id];
+  else if (on) pick.chosen = pick.chosen.filter(x => x !== id);
+  else if (pick.chosen.length < SLOTS) pick.chosen.push(id);
+  else { sync(moved); return say(`${SLOTS}人までです。だれかを外してから選んでください`); }
+  sync(moved);
+}
+function sync(moved) {
+  const now = roster();
+  for (const b of $('pickList').children) {
+    const id = b.dataset.id, i = pick.chosen.indexOf(id), elsewhere = pick.slot !== null && i < 0 ? now.indexOf(id) + 1 : 0;
+    b.setAttribute('aria-pressed', i >= 0);
+    b.setAttribute('aria-label', label(id) + (elsewhere ? `、${elsewhere}番に編成中` : ''));
+    b.querySelector('i').textContent = i >= 0 ? (pick.slot === null ? i + 1 : pick.slot + 1) : elsewhere ? `${elsewhere}番` : '';
+    b.classList.toggle('elsewhere', !!elsewhere);
+  }
+  say(pick.slot === null ? `${pick.chosen.length} / ${SLOTS}人` : pick.chosen.length ? '' : '決定すると、この枠は空きになります');
+  if (!moved) return;
+  const o = OPERATORS[pick.focus];
+  $('pickName').textContent = o.name;
+  $('pickLv').textContent = level(fx.squad().times[pick.focus]);
+  $('pickInfo').textContent = `${'★'.repeat(o.star)}　${o.job}　出番 ${fx.squad().times[pick.focus].toLocaleString('ja-JP')}回`;
+  $('pickSkills').replaceChildren(...o.skills.map(([n, shout], i) => {
+    const art = el('canvas', { width: 112, height: 112 }), c = art.getContext('2d');
+    c.fillStyle = '#17181c'; c.fillRect(0, 0, 112, 112); scene(c, pick.focus, i, 0, 0, 112, 112, i ? 460 : 300);
+    return el('button', { onclick: () => { demo = fx.cast(pick.focus, i); demoAt = 0; } }, art, el('span', {}, el('b', { textContent: n }), el('small', { textContent: shout ? `「${shout}」` : '3つの型' })));
+  }));
+  demo = null;
+}
+function preview(at) { // 選んでいる人の演出を流し続ける
+  paint();
+  const v = $('pickView'), c = v.getContext('2d'), w = v.clientWidth * 2, h = v.clientHeight * 2;
+  if (v.width !== w || v.height !== h) { v.width = w; v.height = h; }
+  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { demo = fx.cast(pick.focus); demoAt = 0; }
+  demoAt ||= at;
+  const t = (at - demoAt) / 1000, skills = $('pickSkills').children;
+  c.clearRect(0, 0, w, h);
+  if (t < length(demo)) fx.still(c, demo, t, 0, 0, w, h, 640);
+  for (let i = 0; i < skills.length; i++) skills[i].classList.toggle('on', i === demo.skill);
+  $('pickForm').textContent = `${OPERATORS[demo.op].skills[demo.skill][0]}　型${demo.form + 1}`;
+  raf = requestAnimationFrame(preview);
+}
+
+// ---------- 開く・閉じる ----------
+export async function openSquad(done) {
+  await fx.ready;
+  const dialog = $('squad');
+  dialog.onclose = () => { cancelAnimationFrame(raf); done(); };
+  dialog.showModal();
+  showMain();
+}
+$('squad').addEventListener('cancel', e => { if (pick) { e.preventDefault(); showMain(); } }); // Escは1段だけ戻る
+$('sqBack').onclick = () => $('squad').close();
+$('sqPrev').onclick = () => go(fx.squad().sel - 1);
+$('sqNext').onclick = () => go(fx.squad().sel + 1);
+$('sqQuick').onclick = () => showPick(null);
+$('sqTrash').onclick = () => {
+  if (!roster().some(Boolean)) return say('この編成には、まだだれもいません');
+  if (confirm(`「${fx.squad().names[fx.squad().sel]}」から全員を外します。`)) { setRoster([]); showMain(); }
+};
+$('sqStart').onclick = () => {
+  if (!roster().some(Boolean)) return say('1人以上編成すると、行動を開始できます');
+  fx.choose('ops');
+  $('squad').close();
+};
+$('pickBack').onclick = $('pickNo').onclick = showMain;
+$('pickOk').onclick = () => {
+  setRoster(pick.slot === null ? pick.chosen : assign(roster(), pick.slot, pick.chosen[0] ?? null));
+  showMain();
+};
