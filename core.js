@@ -4,11 +4,11 @@ export const PAGE_W = 800;
 export const PAGE_H = 1131; // A4比
 const MM_PER_UNIT = 210 / PAGE_W;
 
-// base = 筆圧0.5のときの太さ。ここを基準に、強く書くほど消費が増える
+// base = 筆圧0.5のときの太さ。ここを基準に、強く書くほど消費が増える。tip = 太さがほぼ0になる筆圧（とがらせた先）
 export const PENS = {
   ball: { name: 'ボールペン', mult: 1, base: 2, width: () => 2 },
-  fountain: { name: '万年筆', mult: 3, base: 2.25, width: p => 1 + 2.5 * p },
-  brush: { name: '筆', mult: 10, base: 7.5, width: p => 1 + 13 * p },
+  fountain: { name: '万年筆', mult: 3, base: 2.25, tip: -0.3, width: p => 1 + 2.5 * p },
+  brush: { name: '筆', mult: 10, base: 7.5, tip: -0.058, width: p => 1 + 13 * p },
   marker: { name: '蛍光ペン', mult: 2, base: 15, width: () => 15 },
   tape: { name: 'テープ', mult: 1, base: 26, width: () => 26 }, // 答えを隠す。触れるとめくれる
 };
@@ -17,11 +17,33 @@ export const PAPERS = { grid: '方眼', ruled: '横罫', dots: 'ドット', plai
 export const WINDOWS = { five: 5 * 3600e3, week: 7 * 86400e3 };
 
 // 0.25刻みに丸めると同じ太さが続き、まとめて描けるので再描画が速い
-export const widthOf = (pen, p, w = 1) => Math.round(PENS[pen].width(p) * w * 4) / 4; // w = 選んだ太さ（中 = 1）
+export const widthOf = (pen, p, w = 1) => Math.max(1, Math.round(PENS[pen].width(p) * w * 4)) / 4; // w = 選んだ太さ（中 = 1）
 
 // 1 token = ボールペンで紙の上を1mm
 export const inkCost = (pen, units, p, w = 1) =>
   units * MM_PER_UNIT * (PENS[pen].width(p) * w / PENS[pen].base) * PENS[pen].mult;
+
+// ---------- 書きごこち（どれも 0〜100） ----------
+export const FEEL = { smooth: 30, press: 50, sharp: 0 }; // はじめの値
+// 手ぶれ補正の強さを、線がペンを追いかける長さ（画面のpx）にする。長いほど細かい震えが消えるが、字の角も丸くなる。12より長いと「日」の角がなくなる
+export const slack = v => 12 * (v / 100) ** 1.5;
+// 線の先 a = { x, y, rx, ry } を、ペンの位置 (x, y) へ近づける。時間ではなく進んだ長さで決めるので、書く速さや点の細かさで形が変わらない
+export function steady(a, x, y, l) {
+  const d = Math.hypot(x - a.rx, y - a.ry), e = l ? Math.exp(-d / l) : 0, k = d ? l * (1 - e) / d : 0;
+  a.x = x - (x - a.rx) * k + (a.x - a.rx) * e;
+  a.y = y - (y - a.ry) * k + (a.y - a.ry) * e;
+  a.rx = x; a.ry = y;
+}
+// 筆圧の効き。50 = ペンのまま、0 = いつも同じ太さ
+export const push = (p, v) => Math.max(0, Math.min(1, 0.5 + (p - 0.5) * v / 50));
+// 線の両端を細くする
+export function sharpen(pts, pen, w = 1, v = 0) {
+  const { tip, base } = PENS[pen], n = pts.length / 3, at = [0];
+  if (tip === undefined || !v || n < 2) return pts;
+  for (let i = 1; i < n; i++) at.push(at[i - 1] + Math.hypot(pts[i * 3] - pts[i * 3 - 3], pts[i * 3 + 1] - pts[i * 3 - 2]));
+  const len = at[n - 1], t = Math.min(base * w * v / 20, len * 0.45);
+  return pts.map((p, i) => { const s = at[(i - 2) / 3]; return i % 3 === 2 && t ? tip + (p - tip) * Math.min(1, s / t, (len - s) / t) : p; });
+}
 
 export const newUsage = () => ({
   total: 0, mm: 0, extra: 0, dp: 0, byPen: {}, days: {}, // dp = 技の効果で大技ゲージに足した分

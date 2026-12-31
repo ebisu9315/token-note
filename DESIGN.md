@@ -59,7 +59,10 @@
 
 操作は GoodNotes に合わせる。迷ったらそちらの動きを正とする。
 
-- 道具ごとに色と太さを覚える（`localStorage.tools`）。選んでいる道具をもう一度押すと、太さと色のメニューが開く。
+- 道具ごとに色・太さ・書きごこちを覚える（`localStorage.tools`）。選んでいる道具をもう一度押すと、そのメニューが開く。
+- 書きごこち: つまみは 0〜100。見本の線は、わざと震わせた線に書くときと同じ計算をかけたもの。
+  - 手ぶれ補正（テープ以外、はじめは30）: 線がペンを少し遅れて追う（`steady()`）。遅れは画面上で最大12px。それより長いと「日」の角がなくなる。遅れている分は `#tail` にペンの位置まで描き、離したときに書き切るので、線は短くならない。ぐちゃぐちゃ消しは、補正する前の動きで判定する。
+  - 筆圧の効き（万年筆・筆、はじめは50 = ペンのまま、0 = 同じ太さ）と、先のとがり（万年筆・筆、はじめは0）。どちらも点の筆圧に焼き込むので、あとで変えても書いた線は変わらない。
 - 重なりは下から 紙 → PDF → 写真 → 蛍光ペン（掛け合わせ）→ 演出 → 線とテープ。蛍光ペンと写真は紙と同じ層に描き、字を隠さない。
 - PDF・写真・蛍光ペンのあるページでは、演出の層を掛け合わせにする（`#stage.print`）。白い紙では見た目が変わらず、印刷された字は消えない。方眼の波は出さない。印刷された字の場所も「字の地図」に入れ、演出を薄くする。
 - 蛍光ペン・テープ・直した図形は、書き終わるまで先端の層（`#tail`）にだけ描く。途中から紙へ描くと、半透明の継ぎ目が濃くなる。
@@ -220,6 +223,7 @@
 ## 出典
 
 - GoodNotes: [2026年4〜6月の変更点](https://www.goodnotes.com/blog/whats-new-in-goodnotes-april-june-2026)、[浮いた道具バーへの意見](https://feedback.goodnotes.com/forums/191274-customer-suggestions-for-goodnotes-apple/suggestions/50579222--toolbar-make-the-new-floating-toolbar-optional)、[ページの送り方](https://support.goodnotes.com/hc/en-us/articles/7353695996559-Change-the-scrolling-direction-in-Goodnotes)
+- 書きごこちの項目: [Write and customize ink with the Pen tool](https://support.goodnotes.com/hc/en-us/articles/7353756785679-Write-and-customize-ink-with-the-Pen-tool)（検索結果の要約で確認。値の強さはこちらで決めた）
 - スクロールの値: [How UIScrollView works](https://medium.com/@esskeetit/how-uiscrollview-works-e418adc47060)（Apple の公式な値ではなく、動きを測って求めたもの）
 
 - Apple HIG: Accessibility, Typography, Buttons, Toolbars, Undo and redo, Apple Pencil and Scribble, Color, Layout

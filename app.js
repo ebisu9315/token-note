@@ -1,4 +1,4 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
@@ -324,9 +324,10 @@ const PALETTE = { marker: { 黄: '#fff27a', 緑: '#b9f3a4', 桃: '#ffbcd8', 水:
 const colorsOf = k => Object.entries(PALETTE[k] ?? INKS);
 const SIZES = [['細', 0.6], ['中', 1], ['太', 1.6]], RUB = [['小', 5], ['中', 9], ['大', 20]];
 let mode = 'pen'; // pen = 書く、eraser = 消しゴム、lasso = 投げ縄
-let tools = { pen: 'ball', set: {}, rub: 9, part: false, only: false, auto: false }; // set = 道具ごとの色と太さ
+let tools = { pen: 'ball', set: {}, rub: 9, part: false, only: false, auto: false }; // set = 道具ごとの色・太さ・書きごこち
 try { const t = JSON.parse(localStorage.tools); if (PENS[t.pen]) tools = { ...tools, ...t }; } catch {}
-const kit = (k = tools.pen) => tools.set[k] ??= { color: colorsOf(k)[0][1], w: 1 };
+for (const k in tools.set) tools.set[k] = { ...FEEL, ...tools.set[k] }; // 前の版で覚えた道具には、書きごこちの値がない
+const kit = (k = tools.pen) => tools.set[k] ??= { color: colorsOf(k)[0][1], w: 1, ...FEEL };
 const keep = () => { try { localStorage.tools = JSON.stringify(tools); } catch {} };
 let finger = localStorage.finger === '1';
 const past = new Map(); // ページごとの「戻す」。id → { undo, redo }
@@ -384,7 +385,7 @@ $('size').onclick = () => toolMenu($('size'));
 $('finger').onchange = e => { finger = e.target.checked; localStorage.finger = finger ? '1' : '0'; };
 
 // ---------- 小さなメニュー ----------
-// list = [[名前か印, 押したとき, 'danger' か 選択中か]]、groups = [見出し, 同じ形の一覧]。外側を押すと閉じる
+// list = [[名前か印, 押したとき, 'danger' か 選択中か]]、groups = [見出し, 同じ形か、そのまま置く要素の一覧]。外側を押すと閉じる
 function menu(at, list, ...groups) {
   const pop = $('pop'), item = parent => ([label, run, state]) => {
     const b = button(parent, '', '', run);
@@ -396,7 +397,7 @@ function menu(at, list, ...groups) {
   for (const [title, items] of groups) {
     const h = document.createElement('h3'), row = document.createElement('div');
     h.textContent = title; pop.append(h, row);
-    items.forEach(item(row));
+    items.forEach(i => (i.nodeType ? row.append(i) : item(row)(i)));
   }
   if (!pop.open) pop.showModal();
   const a = at.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, by = at.closest('#tools') && { left: a.right + 8, right: a.left - w - 8 }[bay.side()]; // 横に付けた道具バーからは、横に開く
@@ -406,7 +407,24 @@ function menu(at, list, ...groups) {
 const shut = run => () => { $('pop').close(); run(); }; // 選んだら閉じる
 for (const id of ['pop', 'pagesDlg', 'newDlg']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
 const dot = (size, color, name = '', w = size) => { const i = document.createElement('i'); i.style.cssText = `width:${w}px;height:${size}px;background:${color}`; i.title = name; return i; };
-const bar = (pen, w, color, name) => dot((PALETTE[pen] ? [8, 14, 22] : [2, 4, 8])[SIZES.findIndex(s => s[1] === w)], color, name, 26); // 太さは短い線で見せる。丸だと色と紛れる
+const bar = (pen, w, color, name) => dot(Math.max(2, Math.min(24, Math.round((PALETTE[pen] ? 14 : 4) * w))), color, name, 26); // 太さは短い線で見せる。丸だと色と紛れる
+function slider(name, [min, max, step], value, say, on) {
+  const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
+  Object.assign(i, { type: 'range', min, max, step, value });
+  const show = () => { o.textContent = say(+i.value); i.setAttribute('aria-valuetext', o.textContent); };
+  i.oninput = () => { show(); on(+i.value); };
+  const s = document.createElement('span'); s.textContent = name;
+  show(); l.className = 'slide'; l.append(s, i, o);
+  return l;
+}
+// いまの設定で書いた見本。わざと震わせた線に、書くときと同じ計算をかける
+function sample(c, pen, { color, w, smooth, press, sharp }) {
+  const g = c.getContext('2d'), s = Math.min(view.s, 40 / widthOf(pen, 1, w)), W = c.width / dpr / s, H = c.height / dpr / s, m = 24 / s, pts = [];
+  const at = t => [m + (W - m * 2) * t, H / 2 + (Math.sin(t * 12.6) * 11 + Math.sin(t * 97) * 1.6 + Math.sin(t * 151) * 1.1) / s], a = { x: at(0)[0], y: at(0)[1], rx: at(0)[0], ry: at(0)[1] };
+  for (let t = 0; t <= 1; t += 1 / 160) { steady(a, ...at(t), slack(smooth) / s); pts.push(a.x, a.y, push(0.45 + Math.sin(t * 12.6 - 1) * 0.35, press)); }
+  g.setTransform(dpr * s, 0, 0, dpr * s, 0, 0); g.clearRect(0, 0, W, H);
+  drawStroke(g, { pen, color, w, pts: sharpen(pts, pen, w, sharp) });
+}
 function toolMenu(at) {
   const set = f => () => { f(); use(mode); toolMenu(at); };
   if (mode === 'eraser') return menu(at, [],
@@ -416,11 +434,17 @@ function toolMenu(at) {
     ['消したあと', [['そのまま', set(() => { tools.auto = false; }), !tools.auto], ['ペンに戻る', set(() => { tools.auto = true; }), tools.auto]]]);
   const k = tools.pen, now = kit(), tapes = page.strokes.filter(s => s.pen === 'tape');
   const all = open => () => { $('pop').close(); tapes.forEach(s => { s.open = open; }); patch(tapes.map(box)); changed(); };
+  const view1 = document.createElement('canvas'); view1.width = 300 * dpr; view1.height = 64 * dpr; view1.setAttribute('aria-hidden', 'true');
+  const fresh = () => { keep(); syncTools(); if (k !== 'tape') sample(view1, k, now); };
+  const feel = (key, name) => slider(name, [0, 100, 5], now[key], v => v, v => { now[key] = v; fresh(); });
   menu(at, [],
-    ['太さ', SIZES.map(([n, w]) => [bar(k, w, now.color, n), set(() => { now.w = w; }), now.w === w])],
+    ['太さ', [...SIZES.map(([n, w]) => [bar(k, w, now.color, n), set(() => { now.w = w; }), now.w === w]),
+      slider('細かく', [0.25, 3, 0.125], now.w, w => `${(widthOf(k, 0.5, w) * 210 / PAGE_W).toFixed(1)}mm`, w => { now.w = w; fresh(); [...$('pop').querySelectorAll('.color')].slice(0, 3).forEach((b, i) => b.setAttribute('aria-pressed', SIZES[i][1] === w)); })]],
+    ...(k === 'tape' ? [] : [['書きごこち', [view1, feel('smooth', '手ぶれ補正'), ...(PENS[k].tip === undefined ? [] : [feel('press', '筆圧の効き'), feel('sharp', '先のとがり')]), ['はじめの値に戻す', set(() => Object.assign(now, FEEL))]]]]),
     ['色', colorsOf(k).map(([n, c]) => [dot(24, c, n), set(() => { now.color = c; }), now.color === c])], ['', [['ほかの色…', () => { $('pop').close(); $('anyColor').value = now.color; $('anyColor').click(); }]]],
     [k === 'tape' ? '答えの上に引いて隠します。触れるとめくれます' : '書いたまま少し止めると、直線・丸・三角・四角に直ります', []],
     ...(k === 'tape' && tapes.length ? [['このページのテープ', [['全部隠す', all(false)], ['全部めくる', all(true)]]]] : []));
+  fresh();
 }
 
 // 線は書き換えないので、配列の浅いコピーだけで履歴になる
@@ -487,6 +511,7 @@ function clearTail() {
 function drawTail(e) { // 確定前の先端と予測点。見かけの遅れを減らす
   clearTail();
   const { pts, whole } = cur, n = pts.length, t = Array.from(whole ? pts : pts.slice(Math.max(0, n - 6))), from = whole ? 0 : t.length / 3 - 1;
+  t.push(...lag());
   if (!cur.fixed && !cur.line) for (const q of e.getPredictedEvents?.() ?? []) t.push(...toPage(q), pts[n - 1]);
   drawStroke(tctx, { ...cur, pts: t }, from);
   const b = box({ ...cur, pts: t }), x = b[0] - 14, y = b[1] - 14;
@@ -522,9 +547,9 @@ function startStroke(e) {
   if (x < 0 || y < 0 || x > PAGE_W || y > PAGE_H) return;
   stage.setPointerCapture(e.pointerId);
   if (mode === 'eraser') { cur = { ...base, kind: 'erase' }; return erase(e); }
-  const pen = tools.pen, { color, w } = kit();
-  // whole = 書き終わるまで先端の層にだけ描く、line = 始点と終点だけの直線、far = 始点からいちばん離れた長さ、still = 止まっているかを見る点
-  cur = { ...base, kind: 'ink', pen, color, ...(w !== 1 && { w }), pts: [x, y, pressure(e)], whole: pen === 'marker' || pen === 'tape', line: pen === 'tape', far: 0, still: [x, y] };
+  const pen = tools.pen, { color, w, smooth, press, sharp } = kit();
+  // aim = 手ぶれ補正の状態、raw = 補正する前の点（ぐちゃぐちゃ消しの判定用）、whole = 書き終わるまで先端の層にだけ描く、line = 始点と終点だけの直線、far = 始点からいちばん離れた長さ、still = 止まっているかを見る点
+  cur = { ...base, kind: 'ink', pen, color, ...(w !== 1 && { w }), soft: slack(smooth) / view.s, press, sharp, aim: { x, y, rx: x, ry: y }, raw: [x, y, 0], pts: [x, y, push(pressure(e), press)], whole: pen === 'marker' || pen === 'tape', line: pen === 'tape', far: 0, still: [x, y] };
   run.strokes++;
   fx.down(x, y);
   charge(1); // 点を打つだけでも少し減る
@@ -568,6 +593,14 @@ function consume(use) {
   }
   return c;
 }
+function add(x, y, p) {
+  const { pts } = cur, n = pts.length;
+  pts.push(x, y, p);
+  charge(Math.hypot(x - pts[n - 3], y - pts[n - 2]));
+  if (!cur.whole) drawStroke(ictx, cur, n / 3 - 1, n / 3 - 1);
+}
+// 手ぶれ補正で遅れている、線の先からペンまでの残り
+const lag = () => { const { pts, aim } = cur, n = pts.length; return cur.line || cur.fixed || Math.hypot(aim.rx - pts[n - 3], aim.ry - pts[n - 2]) * view.s < 0.7 ? [] : [aim.rx, aim.ry, pts[n - 1]]; };
 function extend(e) {
   for (const s of samples(e)) {
     let [x, y] = toPage(s);
@@ -582,19 +615,19 @@ function extend(e) {
       continue;
     }
     if (cur.fixed) continue; // 直した図形は、離すまでそのまま
-    const d = Math.hypot(x - p[n - 3], y - p[n - 2]);
-    if (d * view.s < 0.7) continue; // 静止中の細かい震えは点にも消費にもしない
-    p.push(x, y, p[n - 1] * 0.6 + pressure(s) * 0.4);
+    const a = cur.aim;
+    steady(a, x, y, cur.soft);
+    if (Math.hypot(a.x - p[n - 3], a.y - p[n - 2]) * view.s < 0.7) continue; // 静止中の細かい震えは点にも消費にもしない
     fx.move(x, y);
-    charge(d);
-    if (!cur.whole) drawStroke(ictx, cur, n / 3 - 1, n / 3 - 1);
+    cur.raw.push(x, y, 0);
+    add(a.x, a.y, p[n - 1] * 0.6 + push(pressure(s), cur.press) * 0.4);
     if (Math.hypot(x - cur.still[0], y - cur.still[1]) * view.s > 5) { cur.still = [x, y]; clearTimeout(holdTimer); holdTimer = setTimeout(neat, 550, e); }
   }
   drawTail(e);
 }
 let holdTimer = 0;
 function neat(e) { // 書いたまま止めると、直線や図形に直す
-  const p = writing() && !cur.line && shape(cur.pts);
+  const p = writing() && !cur.line && shape([...cur.pts, ...lag()]);
   if (!p) return;
   if (!cur.whole) patch([box({ ...cur })]);
   Object.assign(cur, { pts: p, whole: true, fixed: true, line: p.length === 6 });
@@ -619,6 +652,7 @@ function erase(e) {
 }
 function finish(discard = false) {
   if (!cur) return;
+  if (writing() && !discard && lag().length) add(...lag()); // 遅れていた分を書き切る
   const c = cur;
   cur = null;
   clearTimeout(holdTimer);
@@ -634,14 +668,14 @@ function finish(discard = false) {
   }
   page.tokens += c.tokens; // 消しても戻しても、使ったトークンは返さない
   book.tokens += c.tokens;
-  const s = { pen: c.pen, color: c.color, ...(c.w && { w: c.w }), pts: Float32Array.from(c.pts) }, tap = !discard && c.far < 3 && tapeAt(c.pts[0], c.pts[1]);
+  const s = { pen: c.pen, color: c.color, ...(c.w && { w: c.w }), pts: Float32Array.from(c.whole ? c.pts : sharpen(c.pts, c.pen, c.w, c.sharp)) }, tap = !discard && c.far < 3 && tapeAt(c.pts[0], c.pts[1]);
   if (discard || tap || (c.pen === 'tape' && c.far < 3)) { patch([box(s)]); if (tap) flip(tap); }
   else {
-    const gone = c.whole ? new Set() : scribbled(s.pts, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
+    const gone = c.whole ? new Set() : scribbled(c.raw, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
     remember();
     if (gone.size) { // 下の線ごと消え、ぐちゃぐちゃ自体も残さない
       swap(page.strokes.filter(k => !gone.has(k)), [s]);
-    } else if (c.whole) swap([...page.strokes, s]);
+    } else if (c.whole || c.sharp) swap([...page.strokes, s]);
     else {
       page.strokes.push(s);
       drawStroke(ictx, s, s.pts.length / 3 - 1);

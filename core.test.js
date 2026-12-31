@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed } from './core.js';
+import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -213,4 +213,29 @@ test('指を離した速さ', () => {
   assert.deepEqual(speed(t, 195), [0, 2]);
   assert.deepEqual(speed(t, 260), [0, 0], '止めてから離したら滑らない');
   assert.deepEqual(speed([[0, 0, 0]], 5), [0, 0]);
+});
+
+test('手ぶれ補正は震えを減らし、0なら何も変えない', () => {
+  const draw = (v, step, f = x => Math.sin(x * 1.2) * 1.5) => { // 5pxごとに震える横線
+    const a = { x: 0, y: f(0), rx: 0, ry: f(0) }, ys = [];
+    for (let x = step; x <= 300; x += step) { steady(a, x, f(x), slack(v)); if (x > 100) ys.push(a.y); }
+    return { a, high: Math.max(...ys) };
+  };
+  const [none, low, half, full] = [0, 30, 60, 100].map(v => draw(v, 0.5).high);
+  assert.ok(none > 1.49 && low < 0.8 && half < low * 0.7 && full < half, [none, low, half, full].join());
+  near(draw(0, 0.5).a.x, 300);
+  const flat = [1, 30].map(s => draw(100, s, () => 7).a); // 点の細かさが違っても、遅れは同じ
+  assert.ok(flat.every(a => Math.abs(a.x - 288) < 1e-3)); near(flat[0].y, 7);
+  const a = { x: 3, y: 4, rx: 5, ry: 6 }; steady(a, 5, 6, 10); assert.deepEqual(a, { x: 3, y: 4, rx: 5, ry: 6 }); // 止まっている間は動かない
+});
+
+test('筆圧の効きと先のとがり', () => {
+  assert.deepEqual([0, 0.3, 1].map(p => push(p, 50)), [0, 0.3, 1]);
+  assert.deepEqual([push(0.1, 0), push(1, 100), push(0, 100)], [0.5, 1, 0]);
+  const pts = Float32Array.from(Array.from({ length: 41 }, (_, i) => [i * 5, 0, 0.5]).flat()), p = sharpen(pts, 'brush', 1, 100), w = i => widthOf('brush', p[i * 3 + 2]);
+  assert.deepEqual([w(0), w(20), w(40), p[60]], [0.25, 7.5, 0.25, 100]);
+  assert.ok(w(2) < w(5) && pts[2] === 0.5); // 元の線は書き換えない
+  assert.equal(sharpen(pts, 'ball', 1, 100), pts);
+  assert.equal(sharpen(pts, 'brush'), pts);
+  assert.ok(sharpen([1, 1, 0.5, 1, 1, 0.5], 'brush', 1, 100).every(Number.isFinite)); // 長さ0
 });
