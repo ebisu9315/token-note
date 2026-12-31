@@ -221,7 +221,8 @@ export function parseBackup(text) {
   const ids = new Set(pages.map(p => p.id));
   const books = d.books.map(b => {
     if (typeof b?.id !== 'string' || !Array.isArray(b.pages) || !b.pages.length || !b.pages.every(i => ids.has(i))) bad();
-    return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages, ...(b.pages.includes(b.last) && { last: b.last }) };
+    const marks = Array.isArray(b.marks) ? b.marks.filter(i => b.pages.includes(i)) : []; // しおり
+    return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages, ...(b.pages.includes(b.last) && { last: b.last }), ...(marks.length && { marks }), ...(b.star === true && { star: true }), ...(/^#[0-9a-f]{6}$/i.test(b.color) && { color: b.color }) };
   });
   const u = d.usage, usage = newUsage();
   if (u && typeof u === 'object') {
@@ -285,6 +286,25 @@ export function flowOf(marks, old) {
   if (Math.abs(sx) > z * 2.5 && Math.abs(sx) > Math.abs(sy)) return Math.sign(sx);
   return sy > z * 5 && Math.abs(sx) < sy * 0.3 ? -1 : old;
 }
+// ---------- 指で動かしたあとの勢い ----------
+// 本家の iPad の動き（UIScrollView）に合わせる。速さは1ミリ秒ごとに0.2%ずつ落ち、端を越えた分は0.55の割合で重くなる
+const SLOW = 0.998, PULL = 0.55, BACK = 0.0126; // BACK = 端へ戻るばねの強さ（約0.5秒で戻る）
+export const rubber = (d, size) => (1 - 1 / (d * PULL / size + 1)) * size;     // 端を越えて d だけ引いたときに、実際に動く量
+export const unrubber = (b, size) => size / PULL * (1 / (1 - Math.min(0.95, b / size)) - 1);
+// 位置 p と速さ v（1ミリ秒あたり）を dt ミリ秒進める。[lo, hi] の外では、行き過ぎずに端へ戻る
+export function coast(p, v, [lo, hi], dt) {
+  const edge = p < lo ? lo : p > hi ? hi : null;
+  if (edge === null) { const k = SLOW ** dt; return [p + v * (k - 1) / Math.log(SLOW), v * k]; }
+  const d = p - edge, c = v + BACK * d, e = Math.exp(-BACK * dt);
+  return [edge + (d + c * dt) * e, (v - BACK * c * dt) * e];
+}
+// 指を離したときの速さ。track = [時刻, x, y] の並び。直前の0.1秒で測り、止めてから離したら0
+export function speed(track, now) {
+  const t = track.filter(p => now - p[0] < 100), a = t[0], b = t.at(-1);
+  if (t.length < 2 || now - b[0] > 50 || b[0] - a[0] < 5) return [0, 0];
+  return [1, 2].map(i => Math.max(-8, Math.min(8, (b[i] - a[i]) / (b[0] - a[0]))));
+}
+
 // 線を払った向き。丸く閉じた線（両端が tiny より近い）は、書き終わりの向き
 export function heading(P, tiny) {
   const n = P.length - 1, q = Math.hypot(P[n][0] - P[0][0], P[n][1] - P[0][1]) < tiny ? Math.max(0, n - 3) : 0;

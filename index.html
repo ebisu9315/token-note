@@ -36,7 +36,10 @@
   #bar :focus-visible, #bar button:focus-visible { outline-color:var(--blue); }
   #bar button { border-radius:0; }
   #bar button:is(.press,:active) { background:var(--bar-press); }
-  #back { display:grid; place-items:center; min-width:56px; }
+  #back { display:grid; place-items:center; min-width:48px; }
+  .nav { display:none; } #bar.slim .nav { display:flex; } .nav button { display:grid; place-content:center; justify-items:center; min-width:48px; padding:0 var(--s1); font-size:12px; line-height:16px; }
+  .nav [aria-pressed=true] { color:#8fb4ff; box-shadow:inset 0 -3px 0 #8fb4ff; } #mark[aria-pressed=true] svg { fill:currentColor; }
+  #limits { display:none; }
   #usage { flex:1; min-width:0; display:flex; align-items:center; gap:var(--s5); text-align:left; padding:var(--s2) var(--s4);
     font:12px/16px ui-monospace,Menlo,Consolas,monospace; font-variant-numeric:tabular-nums; }
   #usage:is(.press,:active) { transform:none !important; }
@@ -58,15 +61,37 @@
   .bossEdge { opacity:0; pointer-events:none; will-change:transform,opacity; } .bossEdge::after { content:""; position:absolute; right:-2px; top:-2px; width:4px; height:16px; background:#fff; box-shadow:0 0 8px 3px #ff5a4a; }
   .boss.down > svg { background:#4a4f5c; } .boss.down .bossHp { color:var(--over); }
   @media (prefers-reduced-motion:reduce) { .bossTrack i, .bossEdge { transition:none !important; } }
+  /* ノートを開いている間は、紙を広く見せるために細くする。体力は端から端までの線2本、数字は下の段に入れる */
+  #bar.slim .boss { height:8px; padding:0; } #bar.slim .boss > :is(svg,span) { display:none; }
+  #bar.slim :is(.bossTrack,.bossEdge) { left:0; right:0; top:0; height:7px; } #bar.slim .bossTrack { clip-path:none; } #bar.slim .bossEdge::after { height:11px; }
+  #bar.slim .bossTrack::after { background:linear-gradient(#ffffff59 0 1px,transparent 1px 5px,#0000004d 5px),repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#00000080 calc(10% - 1px) 10%); }
+  #bar.slim #usage { min-height:44px; padding:0 var(--s2); gap:var(--s4); } #bar.slim #totalNum { font-size:22px; line-height:28px; } #bar.slim #total { min-width:0; } #bar.slim #total small { display:none; }
+  #bar.slim #limits { flex:none; display:grid; grid-template-columns:auto auto auto; gap:0 var(--s2); } #limits small { font-size:12px; color:var(--bar-dim); } #limits i { font-style:normal; text-align:right; } #limits .down { color:var(--over); }
+  #bar.slim #hudMark { width:32px; height:32px; } #bar.slim #hudLine { line-height:18px; } #bar.slim #hudLabel { line-height:14px; }
+  #bar.slim #squadBtn { min-width:52px; padding:0 var(--s1); line-height:14px; } #bar.slim #charge { height:3px; }
+  #bar.slim.fold :is(.nav,#usage,#squadBtn) { display:none; } #bar.slim.fold { padding-bottom:3px; }
   #total { flex:none; min-width:7em; display:flex; align-items:baseline; gap:var(--s2); }
   #totalNum { display:inline-block; font:800 34px/41px var(--pop); transform-origin:0 50%; }
 
   /* ノート */
   #note { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; }
-  #tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--s1) var(--s4); padding:var(--s1) var(--s2); background:var(--panel); border-bottom:1px solid var(--line); }
+  /* 道具バー。つまんで上下左右の端へ動かせる（dock.js） */
+  #tools { position:relative; z-index:2; flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 var(--s4); padding:2px var(--s2); background:var(--panel); box-shadow:0 0 0 1px var(--line); touch-action:none; }
   #tools div { display:flex; align-items:center; gap:var(--s1); }
-  #tools button { padding:var(--s1) var(--s2); }
-  .tool { display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:12px; line-height:16px; white-space:nowrap; min-height:52px; }
+  #tools button { padding:0 var(--s2); touch-action:none; }
+  #tools.lift { z-index:4; opacity:.9; border-radius:14px; box-shadow:0 8px 28px #0005; }
+  #dockZone { position:absolute; z-index:3; background:#2f66e033; border:2px solid var(--focus); border-radius:12px; pointer-events:none; }
+  #dockZone:is([data-side=top],[data-side=bottom]) { left:var(--s1); right:var(--s1); height:48px; } #dockZone:is([data-side=left],[data-side=right]) { top:var(--s1); bottom:var(--s1); width:56px; }
+  #dockZone[data-side=top] { top:var(--s1); } #dockZone[data-side=bottom] { bottom:var(--s1); } #dockZone[data-side=left] { left:var(--s1); } #dockZone[data-side=right] { right:var(--s1); }
+  #note[data-dock=bottom] { flex-direction:column-reverse; } #note[data-dock=left] { flex-direction:row; } #note[data-dock=right] { flex-direction:row-reverse; }
+  #note[data-dock=bottom] #tools { padding-bottom:max(2px,calc(env(safe-area-inset-bottom) - 8px)); }
+  #note:is([data-dock=left],[data-dock=right]) :is(#tools,#tools div) { flex-direction:column; flex-wrap:nowrap; }
+  #note:is([data-dock=left],[data-dock=right]) #tools { width:56px; padding:var(--s1) 0 calc(var(--s1) + env(safe-area-inset-bottom)); overflow:hidden auto; scrollbar-width:none; } #note:is([data-dock=left],[data-dock=right]) #tools:not(.lift), #note:is([data-dock=left],[data-dock=right]) #tools button:not(#grip) { touch-action:pan-y; }
+  #note:is([data-dock=left],[data-dock=right]) #tools > div { gap:0; } #note:is([data-dock=left],[data-dock=right]) #tools #colors { margin:0; } #note:is([data-dock=left],[data-dock=right]) #tools .tool { width:52px; padding:0; }
+  #note[data-dock=bottom] ~ #toast { bottom:calc(72px + env(safe-area-inset-bottom)); }
+  #grip { color:var(--dim); cursor:grab; } #grip svg { stroke-width:4; }
+  #note.reading #tools { display:none; }
+  .tool { display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:12px; line-height:14px; white-space:nowrap; min-height:44px; }
   .pen svg { width:40px; stroke:none; fill:var(--pen,currentColor); }
   .tool[aria-pressed=true] { background:var(--selected); box-shadow:inset 0 0 0 2px var(--ink); font-weight:600; }
   #tools .color { display:grid; place-items:center; padding:0; }
@@ -74,8 +99,14 @@
   .color[aria-pressed=true] i { box-shadow:0 0 0 3px var(--panel),0 0 0 6px var(--ink); }
   #size { display:grid; place-items:center; min-width:48px; } #size i { border-radius:12px; }
   #tools #colors { margin-left:var(--s3); gap:0; }
-  .page { display:grid; place-items:center; }
   #pageNo { min-width:5ch; text-align:center; font-variant-numeric:tabular-nums; }
+  /* どこを見ているかの印。動かしている間だけ、紙の端に半透明で出る */
+  .scrollbar { position:absolute; z-index:1; left:0; top:0; border-radius:4px; background:#1c2b4a73; box-shadow:0 0 0 1px #ffffff80; opacity:0; transition:opacity 350ms; pointer-events:none; }
+  #scrollY { left:auto; right:4px; width:6px; } #scrollX { top:auto; bottom:4px; height:6px; } .scrollbar.on, #where.on { opacity:1; transition-duration:80ms; } #scrollY.held { width:12px; background:#1c2b4ab3; }
+  #where { position:absolute; z-index:1; left:var(--s3); top:var(--s3); padding:0 var(--s3); font-size:15px; line-height:32px; font-weight:600; font-variant-numeric:tabular-nums; border-radius:16px; color:#fff; background:#16181db3; opacity:0; transition:opacity 350ms; pointer-events:none; } #where.by { left:auto; right:28px; top:0; }
+  #pull { position:absolute; z-index:1; left:50%; bottom:var(--s4); translate:-50% 0; padding:var(--s2) var(--s4); border-radius:22px; font-size:15px; line-height:20px; color:#fff; background:#16181dcc; white-space:nowrap; pointer-events:none; } #pull.ready { background:var(--focus); font-weight:600; }
+  #note.reading #stage { cursor:grab; }
+  #anyColor { position:fixed; left:50%; top:30%; width:1px; height:1px; opacity:0; pointer-events:none; } #pop h3:empty { display:none; }
   #stage { flex:1; min-height:0; position:relative; overflow:hidden; touch-action:none; cursor:crosshair; }
   #stage canvas { position:absolute; inset:0; width:100%; height:100%; }
   #fx { pointer-events:none; }
@@ -178,25 +209,27 @@
 
   /* 一覧 */
   #library { flex:1; overflow:auto; padding:var(--s5) var(--s5) calc(var(--s5) + env(safe-area-inset-bottom)); }
-  #library header { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s3); margin-bottom:var(--s6); }
+  #library header { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s3); margin-bottom:var(--s5); }
+  #find { font:inherit; color:inherit; flex:0 1 280px; min-width:0; min-height:44px; padding:0 var(--s4); border:1px solid var(--edge); border-radius:22px; background:#fff; user-select:text; -webkit-user-select:text; }
+  #newBook { display:grid; place-content:center; justify-items:center; gap:var(--s2); width:100%; aspect-ratio:800/1131; border:2px dashed var(--edge); border-radius:10px; font-weight:600; } #newBook svg { width:40px; height:40px; } #pdfNew { width:100%; margin-top:var(--s2); }
   h1 { font-size:34px; line-height:41px; flex:1; }
   .solid { background:var(--ink); color:#fff; padding:0 var(--s4); font-weight:600; }
   .solid:is(.press,:active):not(:disabled) { background-color:#3b4e78; }
-  .line { box-shadow:inset 0 0 0 1px var(--edge); padding:0 var(--s4); }
+  .line { box-shadow:inset 0 0 0 1px var(--edge); padding:0 var(--s4); } .line[aria-pressed=true] { background:var(--selected); box-shadow:inset 0 0 0 2px var(--ink); font-weight:600; }
   #books { display:grid; grid-template-columns:repeat(auto-fill,minmax(168px,1fr)); gap:var(--s5); padding:0; list-style:none; }
   #books .open { display:block; width:100%; padding:0; text-align:left; }
   #books .open:is(.press,:active) { transform:scale(.97); }
-  #books canvas { display:block; width:100%; aspect-ratio:800/1131; border-radius:4px 10px 10px 4px; box-shadow:0 1px 3px #1c2b4a40; border-left:8px solid var(--ink); }
+  #books canvas { display:block; width:100%; aspect-ratio:800/1131; border-radius:4px 10px 10px 4px; box-shadow:0 1px 3px #1c2b4a40; border-left:12px solid var(--cover,var(--ink)); background:#fff; }
   #books strong { display:block; margin-top:var(--s2); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #books small { display:block; font-size:15px; line-height:20px; color:var(--dim); font-variant-numeric:tabular-nums; }
-  #books .ops { display:flex; gap:var(--s1); margin-left:calc(var(--s2) * -1); font-size:15px; }
-  #books .ops button { padding:0 var(--s2); }
+  #books li { position:relative; } #books .ops { position:absolute; right:0; top:0; display:grid; place-items:center; padding:0; border-radius:50%; background:#ffffffd9; box-shadow:0 1px 4px #0003; margin:var(--s1); } #books .ops svg, .more svg { stroke-width:4; } #books .star { color:#8a5a00; }
   .danger { color:var(--danger); }
   #pagesDlg { width:min(980px,96vw); height:min(900px,94dvh); padding:0; flex-direction:column; } #pagesDlg[open] { display:flex; }
   #pagesDlg header { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s3); padding:var(--s4) var(--s5); border-bottom:1px solid var(--line); } #pagesDlg h2 { flex:1; min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #pagesList { flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(148px,1fr)); align-content:start; gap:var(--s4) var(--s5); padding:var(--s5); list-style:none; background:var(--desk); }
   #pagesList .open { display:block; width:100%; padding:0; border-radius:4px; } #pagesList canvas { display:block; width:100%; aspect-ratio:800/1131; border-radius:4px; background:#fff; box-shadow:0 1px 3px #1c2b4a40; } #pagesList [aria-current] canvas { box-shadow:0 0 0 4px var(--focus); }
-  #pagesList .more { display:flex; align-items:center; justify-content:center; gap:var(--s2); width:100%; } #pagesList [aria-current] + .more b { color:var(--focus); } .more svg { stroke-width:4; }
+  #pagesList .more { display:flex; align-items:center; justify-content:center; gap:var(--s2); width:100%; } #pagesList [aria-current] ~ .more b { color:var(--focus); }
+  #pagesList li { position:relative; } #pagesList .ribbon { position:absolute; right:var(--s2); top:-2px; width:20px; height:32px; background:#d3302a; clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%); pointer-events:none; } #pagesList .drag { z-index:1; opacity:.9; scale:1.06; } #pagesList .drag canvas { box-shadow:0 8px 24px #0005; } #pagesNone { padding:var(--s6); text-align:center; color:var(--dim); background:var(--desk); }
   #pop { position:fixed; margin:0; width:max-content; max-width:min(360px,94vw); padding:var(--s2); border-radius:14px; box-shadow:0 4px 24px #0004; } #pop::backdrop { background:#0000; } dialog:focus { outline:none; }
   #pop > button { display:block; width:100%; text-align:left; } #pop h3 { padding:var(--s2) var(--s3) var(--s1); font-size:15px; line-height:20px; color:var(--dim); } #pop div:empty { display:none; } #pop h3:has(+ div:empty) { max-width:300px; font-weight:400; } #pop div { display:flex; flex-wrap:wrap; gap:var(--s1); padding:0 var(--s2) var(--s2); }
   #pop .color { display:grid; place-items:center; padding:0; } #pop .color i { border-radius:12px; box-shadow:0 0 0 1px #0002; } #pop [aria-pressed=true] { background:var(--selected); box-shadow:inset 0 0 0 2px var(--ink); font-weight:600; } #pop .color[aria-pressed=true] i { box-shadow:none; }
@@ -224,9 +257,13 @@
 
   @media (max-width:1100px) { #pickList { --cw:clamp(104px,(100vw - 340px - 110px)/4,170px); grid-template-columns:repeat(4,var(--cw)); } }
   @media (max-aspect-ratio:1/1) { #sqField { flex-wrap:wrap; align-content:center; } #slots { --cw:min((100vw - 200px)/4,(100dvh - 380px)*.15); grid-template-columns:repeat(4,var(--cw)); } #sqStart { order:1; width:min(560px,84vw); height:88px; aspect-ratio:auto; display:flex; align-items:center; justify-content:center; gap:var(--s4); font-size:34px; } #sqStart br { display:none; } #sqStart span { white-space:nowrap; } #sqStart svg { width:44px; } #sqStart small { font-size:15px; } }
-  @media (max-width:1139.9px) { #tools .name { display:none; } #tools > div, #tools { gap:var(--s1); } }
-  @media (max-width:839.9px) { #tools .tool { padding:var(--s1); min-width:44px; } #tools #colors { display:none; } .foot { flex-wrap:wrap; } #pickNote:not(:empty) { flex-basis:100%; } #sqPick { grid-template-columns:288px 1fr; } #pickList { --cw:min((100vw - 288px - 88px)/3,170px); grid-template-columns:repeat(3,var(--cw)); } .foot button { width:20vw; } #squadBtn { min-width:56px; padding:0 var(--s2); } #total small, #hudLabel { display:none; } #total { min-width:0; } #hud { gap:var(--s2); } #hudLine { font-size:12px; line-height:16px; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; } #usage { gap:var(--s4); } }
-  @media (max-width:599.9px) { #papers { grid-template-columns:1fr 1fr; } #usage { flex-wrap:wrap; gap:var(--s2) var(--s4); } #total { order:-1; } #hud { flex-basis:60%; order:-1; } #cut { top:420px; } #cut.ops { grid-template-columns:1fr; } #cols { grid-template-columns:1fr; } #cut.ops #cutMark, #sqStart small { display:none; } #sqPick { grid-template:auto auto 1fr auto / 1fr; } #pickSide { grid-row:auto; max-height:46dvh; } #pickBox { aspect-ratio:3/1; } #pickList { --cw:calc((100vw - 84px)/3); grid-template-columns:repeat(3,var(--cw)); } .sqTop { flex-wrap:wrap; gap:var(--s2); padding:var(--s3); } #sqNote { order:1; flex-basis:100%; justify-content:center; } #pickSide { overflow:auto; } #pickSide > * { flex:none; } #pickSkills { overflow:visible; } #sqQuick { flex:1; width:auto; } .sqTop button:first-child { width:64px; } .arrow { width:44px; } #slots { --cw:min((100vw - 150px)/4,(100dvh - 380px)*.15); gap:var(--s1); } #tools > :nth-child(2) { order:1; flex-basis:100%; justify-content:center; } #tools > :nth-child(2), #tools #pens { gap:0; } .pen svg { width:34px; } #tools .tool, #tools #size { min-width:44px; } h1 { flex-basis:100%; } }
+  #tools .name { display:none; }
+  @media (max-width:1139.9px) { #tools > div, #tools { gap:0 var(--s1); } }
+  @media (max-width:1023.9px) { #bar.slim #limits { grid-template-columns:auto auto; } #limits small, #addPage { display:none !important; } }
+  @media (max-height:859.9px) { #note:is([data-dock=left],[data-dock=right]) #colors :nth-child(4) { display:none; } }
+  @media (max-height:790px) { #note:is([data-dock=left],[data-dock=right]) #colors { display:none; } }
+  @media (max-width:839.9px) { #tools .tool { padding:0 var(--s1); min-width:44px; } #note:is([data-dock=top],[data-dock=bottom]) #colors { display:none; } .foot { flex-wrap:wrap; } #pickNote:not(:empty) { flex-basis:100%; } #sqPick { grid-template-columns:288px 1fr; } #pickList { --cw:min((100vw - 288px - 88px)/3,170px); grid-template-columns:repeat(3,var(--cw)); } .foot button { width:20vw; } #squadBtn { min-width:56px; padding:0 var(--s2); } #total small, #hudLabel { display:none; } #total { min-width:0; } #hud { gap:var(--s2); } #hudLine { font-size:12px; line-height:16px; white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; } #usage { gap:var(--s4); } }
+  @media (max-width:599.9px) { #books { grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:var(--s4); } #papers { grid-template-columns:1fr 1fr; } #usage { flex-wrap:wrap; gap:var(--s2) var(--s4); } #total { order:-1; } #hud { flex-basis:60%; order:-1; } #bar.slim #usage { order:1; flex:0 0 100%; flex-wrap:nowrap; } #bar.slim .nav:first-of-type { flex:1; } #bar.slim #hud { flex:1; order:0; } #bar.slim #hudText { display:none; } #find { flex-basis:100%; } #cut { top:420px; } #cut.ops { grid-template-columns:1fr; } #cols { grid-template-columns:1fr; } #cut.ops #cutMark, #sqStart small { display:none; } #sqPick { grid-template:auto auto 1fr auto / 1fr; } #pickSide { grid-row:auto; max-height:46dvh; } #pickBox { aspect-ratio:3/1; } #pickList { --cw:calc((100vw - 84px)/3); grid-template-columns:repeat(3,var(--cw)); } .sqTop { flex-wrap:wrap; gap:var(--s2); padding:var(--s3); } #sqNote { order:1; flex-basis:100%; justify-content:center; } #pickSide { overflow:auto; } #pickSide > * { flex:none; } #pickSkills { overflow:visible; } #sqQuick { flex:1; width:auto; } .sqTop button:first-child { width:64px; } .arrow { width:44px; } #slots { --cw:min((100vw - 150px)/4,(100dvh - 380px)*.15); gap:var(--s1); } #tools > div, #tools #pens { gap:0; } #note:is([data-dock=top],[data-dock=bottom]) #tools > :nth-child(2) { order:1; flex-basis:100%; justify-content:center; } .pen svg { width:34px; } #tools .tool, #tools #size { min-width:44px; } h1 { flex-basis:100%; } }
 </style>
 </head>
 <body>
@@ -245,6 +282,12 @@
   <symbol id="i-lasso" viewBox="0 0 24 24"><path d="M8 16.500C5 15.500 3 13.400 3 11c0-3.900 4-7 9-7s9 3.100 9 7-4 7-9 7" stroke-dasharray="3.500 3.500"/><path d="M12 18c-1.500 0-3-.8-3.500-1.800-.6-1.300.8-2.400 2-1.500 1.600 1.300 1 4.300-2 5.800"/></symbol>
   <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 5M15.500 9h.01"/></symbol>
   <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="3" width="7" height="8" rx="1"/><rect x="14" y="3" width="7" height="8" rx="1"/><rect x="4" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4.500L7 21z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></symbol>
+  <symbol id="i-read" viewBox="0 0 24 24"><path d="M2 12c3-5 6.500-7 10-7s7 2 10 7c-3 5-6.500 7-10 7s-7-2-10-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-addpage" viewBox="0 0 24 24"><path d="M19 11V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M18 15v6M15 18h6"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="M5 5h14M7 16l5-5 5 5"/></symbol>
   <symbol id="i-brush" viewBox="0 0 40 24"><path d="M3 16C7 4 15 1 21 8s8 8 16 1C32 22 22 23 15 15.500 11 11 8 11 3 16z"/></symbol>
 </svg>
 
@@ -259,11 +302,21 @@
     <span><b>5時間制限</b><span class="bossNote"></span><span class="bossHp"></span></span>
     <div class="bossTrack"><i class="bossLost"></i><i class="bossLife"></i></div><div class="bossEdge"></div>
   </div>
-  <button id="back" aria-label="ノートの一覧へ" hidden><svg><use href="#i-left"/></svg></button>
+  <div class="nav">
+    <button id="back" aria-label="ノートの一覧へ"><svg><use href="#i-left"/></svg></button>
+    <button id="pagesBtn" aria-label="ページの一覧"><svg><use href="#i-pages"/></svg><span id="pageNo"></span></button>
+    <button id="mark" aria-label="しおり" aria-pressed="false"><svg><use href="#i-mark"/></svg></button>
+  </div>
   <button id="usage" aria-label="使用量と設定を開く">
     <span id="total"><span id="totalNum"></span><small>tokens 総消費</small></span>
+    <span id="limits"></span>
     <span id="hud"><span id="hudMark"></span><span id="hudText"><span id="hudLabel"></span><span id="hudLine"></span></span><span id="buffs"></span></span>
   </button>
+  <div class="nav">
+    <button id="addPage" aria-label="次にページを足す"><svg><use href="#i-addpage"/></svg></button>
+    <button id="read" aria-label="見るだけにする" aria-pressed="false"><svg><use href="#i-read"/></svg></button>
+    <button id="more" aria-label="ノートのメニュー"><svg><use href="#i-more"/></svg></button>
+  </div>
   <button id="squadBtn" aria-label="編成を開く"><svg viewBox="0 0 24 24"><path d="M12 11a4 4 0 1 0-.01 0M5 21c0-5 3-7 7-7s7 2 7 7M4 5v6M1 8h6"/></svg>編成</button>
   <i id="charge"></i>
 </header>
@@ -271,15 +324,15 @@
 <main id="library">
   <header>
     <h1>ノート</h1>
+    <input type="search" id="find" placeholder="名前で探す" aria-label="ノートを名前で探す" autocomplete="off">
+    <button class="line" id="sort" aria-label="並べ方"></button>
     <button class="line" id="export">バックアップ</button>
     <button class="line" id="import">復元</button>
-    <button class="line" id="pdfNew">PDFを読み込む</button>
-    <button class="solid" id="newBook">新しいノート</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <input type="file" id="pdfFile" accept=".pdf,application/pdf" hidden>
   </header>
-  <p id="empty" hidden>まだノートがありません。「新しいノート」から書き始めましょう。</p>
-  <ul id="books"></ul>
+  <ul id="books"><li><button id="newBook"><svg><use href="#i-plus"/></svg>新しいノート</button><button class="line" id="pdfNew">PDFを読み込む</button></li></ul>
+  <p id="empty" hidden></p>
 </main>
 
 <main id="note" hidden>
@@ -297,13 +350,14 @@
     </div>
     <div>
       <button class="tool" id="photo" aria-label="写真を入れる"><svg><use href="#i-photo"/></svg><span class="name">写真</span></button>
+      <input type="color" id="anyColor" aria-hidden="true" tabindex="-1">
       <input type="file" id="photoFile" accept="image/*" hidden>
-      <button class="tool" id="pagesBtn" aria-label="ページの一覧"><svg><use href="#i-pages"/></svg><span id="pageNo"></span></button>
-      <button class="page" id="prev" aria-label="前のページ"><svg><use href="#i-left"/></svg></button>
-      <button class="page" id="next" aria-label="次のページ"><svg><use href="#i-right"/></svg></button>
+      <button class="tool" id="fold" aria-label="上のバーをたたむ" aria-pressed="false"><svg><use href="#i-fold"/></svg></button>
+      <button class="tool" id="grip" aria-label="道具バーの場所"><svg><use href="#i-grip"/></svg></button>
     </div>
   </div>
-  <div id="stage"><canvas id="paper"></canvas><canvas id="fx"></canvas><canvas id="combo" role="img" hidden></canvas><canvas id="ink"></canvas><canvas id="tail"></canvas><div id="sel" hidden></div></div>
+  <div id="stage"><canvas id="paper"></canvas><canvas id="fx"></canvas><canvas id="combo" role="img" hidden></canvas><canvas id="ink"></canvas><canvas id="tail"></canvas><div id="sel" hidden></div><i id="scrollY" class="scrollbar"></i><i id="scrollX" class="scrollbar"></i><span id="where" aria-hidden="true"></span><span id="pull" hidden></span></div>
+  <div id="dockZone" hidden></div>
   <div id="selMenu" role="toolbar" aria-label="選んだものの操作" hidden></div>
 </main>
 
@@ -345,7 +399,8 @@
 </dialog>
 
 <dialog id="pagesDlg" aria-labelledby="pagesTitle" autofocus tabindex="-1">
-  <header><h2 id="pagesTitle"></h2><button class="line" id="pdfAdd">PDFを足す</button><button class="line" id="pdfOut">PDFで書き出す</button><button class="solid" id="closePages">閉じる</button></header>
+  <header><h2 id="pagesTitle"></h2><button class="line" id="onlyMarks" aria-pressed="false">しおりだけ</button><button class="line" id="pdfAdd">PDFを足す</button><button class="line" id="pdfOut">PDFで書き出す</button><button class="solid" id="closePages">閉じる</button></header>
+  <p id="pagesNone" hidden>しおりを付けたページはありません。上のバーのしおりを押すと付きます。</p>
   <ul id="pagesList"></ul>
 </dialog>
 <dialog id="newDlg" aria-labelledby="newTitle">

@@ -17,7 +17,7 @@ export function lasso(a) {
     if (sel) Object.assign(frame.style, { left: `${x0 * s + x}px`, top: `${y0 * s + y}px`, width: `${(x1 - x0) * s}px`, height: `${(y1 - y0) * s}px` });
     if (menu.hidden) return;
     const [l, t, r, b] = at ? [at[0], at[1], at[0], at[1]] : [x0 * s + x, y0 * s + y, x1 * s + x, y1 * s + y], w = menu.offsetWidth, h = menu.offsetHeight, up = t - h - 12;
-    menu.style.left = `${Math.max(8, Math.min(stage.offsetWidth - w - 8, (l + r) / 2 - w / 2))}px`;
+    menu.style.left = `${stage.offsetLeft + Math.max(8, Math.min(stage.offsetWidth - w - 8, (l + r) / 2 - w / 2))}px`;
     menu.style.top = `${stage.offsetTop + (up > 8 ? up : Math.min(stage.offsetHeight - h - 8, b + 20))}px`;
   }
   function open(items, at) {

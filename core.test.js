@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat } from './core.js';
+import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -196,4 +196,21 @@ test('コンボの数字は、邪魔なときだけ、空いた所へ動く', ()
   const full = ink([[0, 0, W, H]]), here = [400, 300];
   assert.deepEqual(seat(full, W, H, w, h, here, pen(10, 10)), here, 'どこも空いていなければ、うろうろしない');
   assert.deepEqual(seat(free, W, H, w, h, [900, 650], null), [W - w, H - h], '桁が増えたら内側へ戻す');
+});
+
+test('スクロールの勢い: 滑ってから止まり、端では跳ね返って戻る', () => {
+  const run = (p, v, range) => { let far = p; for (let t = 0; t < 4000; t += 16) { [p, v] = coast(p, v, range, 16); far = Math.min(far, p); } return [p, v, far]; };
+  const [p, v] = run(0, -2, [-1e5, 0]);
+  assert.ok(Math.abs(p + 1000) < 5 && Math.abs(v) < 0.001, '速さ2なら、約1000px滑って止まる');
+  assert.ok(Math.abs(coast(0, -2, [-1e5, 0], 32)[0] - coast(...coast(0, -2, [-1e5, 0], 16), [-1e5, 0], 16)[0]) < 1e-9, 'コマの間隔が変わっても同じ所に着く');
+  const [end, , far] = run(-300, -4, [-500, 0]);
+  assert.ok(Math.abs(end + 500) < 0.5 && far < -520 && far > -800, '端を少し越えて、端に戻る');
+  assert.ok(rubber(200, 700) < 120 && rubber(1e6, 700) < 700, '端を越えると重くなる');
+  assert.ok(Math.abs(unrubber(rubber(200, 700), 700) - 200) < 1e-6);
+});
+test('指を離した速さ', () => {
+  const t = Array.from({ length: 20 }, (_, i) => [i * 10, 0, i * 20]);
+  assert.deepEqual(speed(t, 195), [0, 2]);
+  assert.deepEqual(speed(t, 260), [0, 0], '止めてから離したら滑らない');
+  assert.deepEqual(speed([[0, 0, 0]], 5), [0, 0]);
 });

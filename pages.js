@@ -27,29 +27,61 @@ async function draw() {
 }
 export function thumb(canvas, id) { canvas.width = 400; canvas.height = 566; canvas.dataset.id = id; seen.observe(canvas); }
 
-// a = app.js の道具 { book, page, go, edit, menu, guard, toast, copyPage, blank, setPaper }
+// a = app.js の道具 { book, page, go, edit, menu, guard, toast, copyPage, blank, setPaper, mark }
 export function openPages(a) {
-  const dlg = $('pagesDlg');
+  const dlg = $('pagesDlg'), only = $('onlyMarks');
+  let some = false; // しおりだけを見せる
   function list() {
-    const { pages, title } = a.book();
+    const { pages, title, marks = [] } = a.book();
     $('pagesTitle').textContent = title;
+    only.setAttribute('aria-pressed', some);
+    $('pagesNone').hidden = !some || marks.length > 0;
     $('pagesList').replaceChildren(...pages.map((id, i) => {
+      if (some && !marks.includes(id)) return null;
       const li = document.createElement('li'), open = document.createElement('button'), more = document.createElement('button'), c = document.createElement('canvas');
       open.className = 'open'; open.append(c); open.setAttribute('aria-label', `${i + 1}ページを開く`);
       if (id === a.page().id) open.setAttribute('aria-current', 'page');
-      open.onclick = () => { dlg.close(); if (id !== a.page().id) a.go(id); };
+      open.onclick = () => { if (li.dataset.moved) return; dlg.close(); if (id !== a.page().id) a.go(id); };
       more.className = 'more'; more.innerHTML = `<b>${i + 1}</b><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>`; more.setAttribute('aria-label', `${i + 1}ページの操作`);
       more.onclick = () => menu(more, id, i);
-      li.append(open, more);
+      li.append(open); if (marks.includes(id)) li.insertAdjacentHTML('beforeend', '<i class="ribbon" role="img" aria-label="しおり"></i>');
+      li.append(more);
+      li.dataset.id = id;
       thumb(c, id);
       return li;
-    }));
+    }).filter(Boolean));
   }
+  // 長押しでつまんで、並べ替える
+  const box = $('pagesList');
+  let hold = 0, d = null; // d = つまんでいるページ { li, x, y, id }
+  const quit = () => { clearTimeout(hold); if (!d) return; const { li } = d; d = null; li.classList.remove('drag'); li.style.translate = ''; setTimeout(() => { delete li.dataset.moved; }, 60); return li; };
+  box.onpointerdown = e => {
+    const li = e.target.closest('.open')?.parentElement;
+    clearTimeout(hold);
+    if (!li || some || d) return;
+    const from = { li, x: e.clientX, y: e.clientY, id: e.pointerId };
+    box.onpointermove = m => { if (!d && m.pointerId === from.id && Math.hypot(m.clientX - from.x, m.clientY - from.y) > 10) clearTimeout(hold); else if (d) drag(m); };
+    hold = setTimeout(() => { d = from; li.dataset.moved = 1; li.classList.add('drag'); try { box.setPointerCapture(d.id); } catch {} }, 380);
+  };
+  function drag(e) {
+    const { li } = d, b = box.getBoundingClientRect();
+    if (e.clientY < b.top + 50) box.scrollTop -= 14; else if (e.clientY > b.bottom - 50) box.scrollTop += 14;
+    li.style.translate = '';
+    const over = [...box.children].find(o => { const r = o.getBoundingClientRect(); return o !== li && e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; });
+    if (over) over.compareDocumentPosition(li) & Node.DOCUMENT_POSITION_FOLLOWING ? over.before(li) : over.after(li);
+    const r = li.getBoundingClientRect(); // 入れ替わっても、指の下に置いたままにする
+    li.style.translate = `${e.clientX - r.left - r.width / 2}px ${e.clientY - r.top - r.height / 2}px`;
+  }
+  box.onpointerup = () => { if (!quit()) return; const next = [...box.children].map(x => x.dataset.id); if (next.join() !== a.book().pages.join()) a.guard(async () => { await a.edit(next); list(); }); };
+  box.onpointercancel = () => { if (quit()) list(); };
+  box.ontouchmove = e => { if (d) e.preventDefault(); };
+  only.onclick = () => { some = !some; list(); };
   const act = fn => () => a.guard(async () => { $('pop').close(); await fn(); list(); });
   async function menu(at, id, i) {
     const { pages } = a.book(), kind = (await tx('readonly', (_, s) => s.get(id))).paper ?? 'grid';
     const put = (n, x) => [...pages.slice(0, n), x, ...pages.slice(n)];
     a.menu(at, [
+      [a.book().marks?.includes(id) ? 'しおりを外す' : 'しおりを付ける', act(() => a.mark(id))],
       ['次に白紙を足す', act(async () => { const p = a.blank(kind); await a.edit(put(i + 1, p.id), [p]); })],
       ['複製', act(async () => { const p = await a.copyPage(id); await a.edit(put(i + 1, p.id), [p]); })],
       ['移動…', act(async () => {

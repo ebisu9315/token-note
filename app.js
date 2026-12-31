@@ -1,9 +1,11 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, widthOf, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
 import { openPages, thumb } from './pages.js';
 import { readPdf, writePdf } from './pdfio.js';
+import { scroller } from './scroll.js';
+import { dock, SIDES } from './dock.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
 import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, freeze, thaw } from './effects.js';
@@ -37,24 +39,25 @@ let usage = newUsage();
 try { usage = { ...usage, ...JSON.parse(localStorage.usage) }; } catch {}
 const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); } catch { toast('使用量を保存できませんでした'); } };
 
-let book = null, page = null, dirty = null, dirtyAt = 0, saveTimer;
+let book = null, page = null, dirtyAt = 0, saveTimer;
+const dirty = new Set(); // まだ保存していないページ。続けてめくりながら書くと、2枚以上になる
 function changed() { // 書く合間に保存が割り込むとかくつくので手が止まるのを待つ。ただし5秒は超えない
-  if (!dirty) dirtyAt = Date.now();
-  dirty = page;
+  if (!dirty.size) dirtyAt = Date.now();
+  dirty.add(page);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, Math.max(0, Math.min(800, dirtyAt + 5000 - Date.now())));
 }
 async function flush() {
   clearTimeout(saveTimer);
-  if (!dirty) return true;
-  const p = dirty;
-  dirty = null;
+  if (!dirty.size) return true;
+  const list = [...dirty];
+  dirty.clear();
   book.updated = Date.now();
   try {
-    await tx('readwrite', (b, s) => { s.put(p); b.put(book); });
+    await tx('readwrite', (b, s) => { list.forEach(p => s.put(p)); b.put(book); });
     return true;
   } catch {
-    dirty ??= p;
+    list.forEach(p => dirty.add(p));
     toast('ノートを保存できませんでした。もう一度試します');
     saveTimer = setTimeout(flush, 3000);
     return false;
@@ -70,12 +73,6 @@ const sheet = $('paper'), ink = $('ink'), tail = $('tail'), stage = $('stage');
 const pctx = sheet.getContext('2d', { alpha: false });
 const ictx = ink.getContext('2d');
 const tctx = tail.getContext('2d');
-const base = document.createElement('canvas'); // 指で動かす間だけ使う、線だけのページ画像
-const BASE = 2;
-base.width = PAGE_W * BASE;
-base.height = PAGE_H * BASE;
-const bctx = base.getContext('2d');
-let baseStale = true;
 let W = 0, H = 0, dpr = 1, rect;
 const view = { s: 1, x: 0, y: 0 };
 
@@ -83,11 +80,87 @@ const touching = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] 
 let pics = new Map(); // 開いているページの写真とPDFの絵
 let hidden = null;    // 投げ縄で動かしている間、紙から外して見せる線
 
+// ---------- 続きのページ ----------
+// 読んであるページ。id → { p, pics, base = 動かす間だけ使う線だけの絵, stale = base が古い, cells }。leaf = いま書いているページ（page と pics はその中身）
+const leaves = new Map(), pool = [], BASE = 2, GAP = 16, STEP = PAGE_H + GAP, FOOT = 24; // GAP = 紙と紙の間、FOOT = 最後のページの下に残すゆとり
+let leaf = null, flow = localStorage.paging !== 'one'; // flow = 上下に続けて並べる。違えば1枚ずつ
+const at = () => book.pages.indexOf(page.id);
+const offset = i => (i - at()) * STEP; // i ページ目の上端（いまのページから見た位置）
+function inView() { // 画面に映っているページの番号
+  if (!flow) return [at()];
+  const i = at(), first = Math.floor(-view.y / view.s / STEP) + i, last = Math.floor((H - view.y - 1) / view.s / STEP) + i, out = [];
+  for (let n = Math.max(0, first); n <= Math.min(book.pages.length - 1, last); n++) if ((offset(n) + PAGE_H) * view.s + view.y > 1) out.push(n);
+  return out.length ? out : [i];
+}
+const middle = () => (flow ? Math.max(0, Math.min(book.pages.length - 1, at() + Math.floor((H / 2 - view.y) / view.s / STEP))) : at()); // 真ん中に映っているページ
+async function load(id) {
+  if (leaves.has(id)) return leaves.get(id);
+  const p = await tx('readonly', (_, s) => s.get(id)) ?? { ...blank(), id }, own = await pictures(p);
+  if (leaves.has(id)) { for (const i of own.values()) i.close(); return leaves.get(id); }
+  const l = { p, pics: own, base: null, stale: true, done: 0, cells: null }; // done = base に描き終えた線の数
+  leaves.set(id, l);
+  return l;
+}
+function drop(l) {
+  leaves.delete(l.p.id);
+  for (const i of l.pics.values()) i.close();
+  if (l.base) pool.push(l.base);
+}
+let filling = false, warmTimer = 0;
+async function fill() { // 映っているページと、その前後を1枚ずつ読む。離れたページは手放す
+  if (filling || !page) return;
+  filling = true;
+  try {
+    for (;;) {
+      if (!page) break;
+      const v = inView(), id = [...v, v.at(-1) + 1, v[0] - 1].map(i => book.pages[i]).find(x => x && !leaves.has(x));
+      if (!id) break;
+      await load(id);
+      if (page && !scroll.moving && !cur && inView().some(i => book.pages[i] === id)) renderSoon(!!gesture);
+    }
+    for (const [id, l] of leaves) if (page && l !== leaf && !dirty.has(l.p) && !(Math.abs(book.pages.indexOf(id) - middle()) < 3 && book.pages.includes(id))) drop(l);
+  } catch (e) { console.error(e); }
+  filling = false;
+  prepare();
+}
+function warm(l, ms = Infinity) { // 動かす間に使う絵を作る。線が多ければ、ms ごとに区切って続きを描く
+  if (!l.stale) return;
+  if (!l.base) { l.base = pool.pop() ?? document.createElement('canvas'); l.done = 0; }
+  const g = l.base.getContext('2d'), end = performance.now() + ms, { strokes } = l.p;
+  if (!l.done) { l.base.width = PAGE_W * BASE; l.base.height = PAGE_H * BASE; }
+  place(g, { s: BASE, x: 0, y: 0 });
+  for (; l.done < strokes.length; l.done++) {
+    if (!(l.done % 16) && performance.now() > end) return;
+    const s = strokes[l.done];
+    if (!isUnder(s) && !hidden?.has(s)) drawStroke(g, s);
+  }
+  l.stale = false;
+}
+function prepare(ms = 250) { // 動かし始めに引っかからないよう、手が空いている間に1枚ずつ作っておく
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => {
+    if (!page) return;
+    if (cur || gesture || scroll.moving) return prepare();
+    const l = [leaf, ...leaves.values()].find(l => l.stale);
+    if (l) { warm(l, 8); prepare(l.stale ? 30 : 100); }
+  }, ms);
+}
+// 書いているページの隣に、字があるか。連続消費量の数字の置き場所を選ぶときに使う
+function beside(x, y, w, h) {
+  const i = Math.floor((y + h / 2 - view.y) / view.s / STEP), l = i && flow && leaves.get(book.pages[at() + i]);
+  if (!l) return 0;
+  if (l.p.bg) return 0.5;
+  if (!l.cells) { l.cells = new Set(); for (const { pts } of l.p.strokes) for (let k = 0; k < pts.length; k += 3) l.cells.add(Math.floor(pts[k + 1] / 20) * 40 + Math.floor(pts[k] / 20)); }
+  const U = v => Math.floor((v - view.x) / view.s / 20), V = v => Math.floor(((v - view.y) / view.s - i * STEP) / 20);
+  for (let v = V(y); v <= V(y + h); v++) for (let u = Math.max(0, U(x)); u <= Math.min(39, U(x + w)); u++) if (l.cells.has(v * 40 + u)) return 0.3;
+  return 0;
+}
+
 const screen = () => ({ s: dpr * view.s, x: dpr * view.x, y: dpr * view.y });
 const place = (c, m) => c.setTransform(m.s, 0, 0, m.s, m.x, m.y);
 
 // areas（ページ座標の四角）の中だけ、線を消して描き直す
-function redraw(c, m, areas) {
+function redraw(c, m, areas, strokes = page.strokes) {
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.beginPath();
@@ -99,18 +172,29 @@ function redraw(c, m, areas) {
   c.clip();
   c.clearRect(0, 0, c.canvas.width, c.canvas.height);
   place(c, m);
-  for (const s of page.strokes) if (!isUnder(s) && !hidden?.has(s) && cells.some(b => touching(box(s), b))) drawStroke(c, s);
+  for (const s of strokes) if (!isUnder(s) && !hidden?.has(s) && cells.some(b => touching(box(s), b))) drawStroke(c, s);
   c.restore();
 }
 function patch(areas) {
   redraw(ictx, screen(), areas);
-  if (!baseStale) redraw(bctx, { s: BASE, x: 0, y: 0 }, areas);
+  if (leaf.stale) leaf.done = 0; else redraw(leaf.base.getContext('2d'), { s: BASE, x: 0, y: 0 }, areas);
 }
-function drawSheet() { // 紙と、線の下に敷くもの
+function drawSheet(moving) { // 紙と、線の下に敷くもの。隣のページは、線もここに描く
   pctx.setTransform(1, 0, 0, 1, 0, 0);
   pctx.fillStyle = '#dfe3ea';
   pctx.fillRect(0, 0, sheet.width, sheet.height);
-  place(pctx, screen());
+  const m = screen();
+  for (const i of inView()) {
+    const l = leaves.get(book.pages[i]), dy = offset(i);
+    if (l === leaf) continue;
+    place(pctx, { ...m, y: m.y + dy * m.s });
+    if (!l) { pctx.fillStyle = '#fff'; pctx.fillRect(0, 0, PAGE_W, PAGE_H); continue; }
+    under(pctx, l.p, l.pics);
+    if (moving) { warm(l, 5); pctx.drawImage(l.base, 0, 0, PAGE_W, PAGE_H); continue; }
+    const see = [-view.x / view.s, -view.y / view.s - dy, (W - view.x) / view.s, (H - view.y) / view.s - dy];
+    for (const s of l.p.strokes) if (!isUnder(s) && touching(box(s), see)) drawStroke(pctx, s);
+  }
+  place(pctx, m);
   under(pctx, page, pics, hidden);
 }
 // 演出に、紙の様子を伝える。印刷された字や蛍光ペンがあれば、演出はそれを隠さず重ねる（#stage.print）
@@ -126,7 +210,8 @@ function backdrop() {
     cells = new Uint8Array(fx.GW * fx.GH);
     for (let i = 0; i < cells.length; i++) if (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] < 700) cells[i] = 255;
   }
-  stage.classList.toggle('print', any);
+  leaf.print = any;
+  stage.classList.toggle('print', any || inView().length > 1); // 隣のページの字も隠さない
   fx.backdrop(cells, !any && (page.paper ?? 'grid') === 'grid');
 }
 const marks = () => fx.marks(page.strokes.filter(s => s.pen !== 'photo'));
@@ -143,38 +228,70 @@ function swap(next, extra = []) {
 
 function render(moving = false) {
   if (!page || !W) return;
-  if (moving && baseStale) {
-    redraw(bctx, { s: BASE, x: 0, y: 0 }, [[0, 0, PAGE_W, PAGE_H]]);
-    baseStale = false;
-  }
+  if (moving) warm(leaf);
   const m = screen();
   fx.look(view);
-  drawSheet();
+  drawSheet(moving);
+  if (!moving) stage.classList.toggle('print', leaf.print || inView().length > 1);
   place(tctx, m);
   band.place();
   if (moving) {
     ictx.setTransform(1, 0, 0, 1, 0, 0);
     ictx.clearRect(0, 0, ink.width, ink.height);
     place(ictx, m);
-    ictx.drawImage(base, 0, 0, PAGE_W, PAGE_H);
+    ictx.drawImage(leaf.base, 0, 0, PAGE_W, PAGE_H);
   } else {
     place(ictx, m);
     redraw(ictx, m, [[-m.x / m.s, -m.y / m.s, (ink.width - m.x) / m.s, (ink.height - m.y) / m.s]]); // 見えている所だけ
   }
+  text($('pageNo'), `${(moving ? middle() : at()) + 1}/${book.pages.length}`); // 止まっているときは、書く相手のページ
+  fill();
 }
 let queued = 0;
 const renderSoon = moving => { cancelAnimationFrame(queued); queued = requestAnimationFrame(() => render(moving)); };
 
+function bounds() { // 動かせる範囲。[下限, 上限]
+  const { s } = view, w = PAGE_W * s, top = flow ? at() * STEP * s : 0, h = ((flow ? book.pages.length : 1) * STEP - GAP) * s;
+  const mid = v => [v, v];
+  return { W, H, x: w <= W + 1 ? mid((W - w) / 2) : [W - w, 0], y: h <= H + 1 ? mid((H - h) / 2 + top) : [H - h + top - FOOT, top] };
+}
 function clampView() {
-  const w = PAGE_W * view.s, h = PAGE_H * view.s;
-  view.x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, view.x));
-  view.y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, view.y));
+  const b = bounds();
+  for (const k of ['x', 'y']) view[k] = Math.max(b[k][0], Math.min(b[k][1], view[k]));
 }
 const wholePage = () => Math.min(W / PAGE_W, H / PAGE_H);
-function fit() { // 縦向きはページ全体、横向きは幅いっぱい
-  view.s = W > H ? W / PAGE_W : wholePage();
+const fitted = () => (flow || W > H ? W / PAGE_W : wholePage()); // 続けて並べるときと横向きは幅いっぱい、1枚ずつの縦向きはページ全体
+const minZoom = () => Math.min(wholePage() * 0.9, fitted());
+function fit() {
+  view.s = fitted();
   view.x = view.y = 0;
   clampView();
+}
+const scroll = scroller({ view, bounds, draw() { cancelAnimationFrame(queued); render(true); }, rest: rested,
+  label: () => (gesture?.zooming ? `${Math.round(view.s / fitted() * 100)}%` : flow && book.pages.length > 1 ? `${middle() + 1} / ${book.pages.length}` : '') });
+function rested(id) { // 動きが止まったとき。真ん中に映っているページを、書く相手にする
+  if (!page) return;
+  focus(id ?? book.pages[middle()]);
+  render();
+  if (book.last !== page.id) { book.last = page.id; tx('readwrite', b => { b.put(book); }).catch(e => console.error(e)); } // 次に開いたとき、ここから続ける
+}
+// 書く相手のページを替える。見た目の位置は動かさない
+function focus(id) {
+  const l = leaves.get(id);
+  if (!l || l === leaf) return false;
+  finish(lassoing());
+  band.clear();
+  view.y += offset(book.pages.indexOf(id)) * view.s;
+  take(l);
+  return true;
+}
+function take(l) {
+  leaf = l; page = l.p; pics = l.pics; l.cells = null;
+  if (!past.has(page.id)) past.set(page.id, { undo: [], redo: [] });
+  hist = past.get(page.id);
+  clearTimeout(idleTimer); // 待っている大技や通知は、次に書いて止まったときに出す
+  fx.stop(); // 前のページの技を、めくった先に残さない
+  backdrop(); marks(); syncTools();
 }
 let resizeLater = false;
 function resized() {
@@ -182,14 +299,21 @@ function resized() {
   resizeLater = false;
   rect = stage.getBoundingClientRect();
   if (!rect.width) return;
-  const turned = rect.width !== W;
+  const was = W, wide = page && Math.abs(view.s - fitted()) < 0.01, top = -view.y / view.s, left = -view.x / view.s; // wide = 幅いっぱいだった
+  scroll.stop();
   W = rect.width; H = rect.height; dpr = devicePixelRatio || 1;
   fx.size(W, H); combo.size(W);
   for (const c of [sheet, ink, tail]) {
     c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
     c.style.width = `${W}px`; c.style.height = `${H}px`; // 待たせている間に絵が伸び縮みしないよう固定
   }
-  if (turned) fit(); else clampView(); // アドレスバーの出入りなど、高さだけの変化では拡大を保つ
+  if (!page) return;
+  if (!was) fit();
+  else { // 向きを変えても、道具バーを動かしても、見ていた所を保つ
+    if (wide) view.s = fitted(); else view.s = Math.max(minZoom(), view.s);
+    view.x = -left * view.s; view.y = -top * view.s;
+    clampView();
+  }
   render();
 }
 new ResizeObserver(resized).observe(stage);
@@ -200,12 +324,13 @@ const PALETTE = { marker: { 黄: '#fff27a', 緑: '#b9f3a4', 桃: '#ffbcd8', 水:
 const colorsOf = k => Object.entries(PALETTE[k] ?? INKS);
 const SIZES = [['細', 0.6], ['中', 1], ['太', 1.6]], RUB = [['小', 5], ['中', 9], ['大', 20]];
 let mode = 'pen'; // pen = 書く、eraser = 消しゴム、lasso = 投げ縄
-let tools = { pen: 'ball', set: {}, rub: 9, part: false }; // set = 道具ごとの色と太さ
+let tools = { pen: 'ball', set: {}, rub: 9, part: false, only: false, auto: false }; // set = 道具ごとの色と太さ
 try { const t = JSON.parse(localStorage.tools); if (PENS[t.pen]) tools = { ...tools, ...t }; } catch {}
 const kit = (k = tools.pen) => tools.set[k] ??= { color: colorsOf(k)[0][1], w: 1 };
 const keep = () => { try { localStorage.tools = JSON.stringify(tools); } catch {} };
 let finger = localStorage.finger === '1';
-let undo = [], redo = [];
+const past = new Map(); // ページごとの「戻す」。id → { undo, redo }
+let hist = { undo: [], redo: [] }, reading = false; // reading = 見るだけ。ペンでも指と同じように動かす
 
 function button(parent, html, label, onclick) {
   const b = document.createElement('button');
@@ -225,12 +350,14 @@ const penButtons = Object.entries(PENS).map(([k, p]) => {
 });
 function use(m) { mode = m; if (m !== 'lasso') band.clear(); keep(); syncTools(); }
 let colorsFor = '', colorButtons = [];
+// すぐ選べる4色。4色の外の色を使っているときは、最後の1つをその色にする
+const quick = () => { const all = colorsOf(tools.pen), four = all.slice(0, 4), { color } = kit(); return four.some(c => c[1] === color) ? four : [...four.slice(0, 3), all.find(c => c[1] === color) ?? ['選んだ色', color]]; };
 function syncTools() {
   const { color, w } = kit(), rub = mode === 'eraser';
   for (const [k, b] of penButtons) { b.setAttribute('aria-pressed', mode === 'pen' && k === tools.pen); b.style.setProperty('--pen', kit(k).color); }
-  if (colorsFor !== tools.pen) {
-    colorsFor = tools.pen; $('colors').replaceChildren();
-    colorButtons = colorsOf(tools.pen).slice(0, 4).map(([n, c]) => {
+  if (colorsFor !== quick().join()) {
+    colorsFor = quick().join(); $('colors').replaceChildren();
+    colorButtons = quick().map(([n, c]) => {
       const b = button($('colors'), `<i style="background:${c}"></i>`, n, () => { kit().color = c; use('pen'); });
       b.className = 'color';
       return [c, b];
@@ -243,14 +370,10 @@ function syncTools() {
   $('size').disabled = mode === 'lasso';
   tail.classList.toggle('marker', mode === 'pen' && tools.pen === 'marker');
   $('finger').checked = finger;
-  $('undo').disabled = !undo.length;
-  $('redo').disabled = !redo.length;
-  if (!book || !page) return;
-  const i = book.pages.indexOf(page.id), end = i === book.pages.length - 1;
-  $('pageNo').textContent = `${i + 1}/${book.pages.length}`;
-  $('prev').disabled = i === 0;
-  $('next').querySelector('use').setAttribute('href', end ? '#i-plus' : '#i-right');
-  $('next').setAttribute('aria-label', end ? 'ページを追加' : '次のページ');
+  $('undo').disabled = !hist.undo.length;
+  $('redo').disabled = !hist.redo.length;
+  $('read').setAttribute('aria-pressed', reading);
+  if (page) $('mark').setAttribute('aria-pressed', !!book.marks?.includes(page.id));
 }
 $('eraser').onclick = () => (mode === 'eraser' ? toolMenu($('eraser')) : use('eraser'));
 $('lasso').onclick = () => {
@@ -276,10 +399,11 @@ function menu(at, list, ...groups) {
     items.forEach(item(row));
   }
   if (!pop.open) pop.showModal();
-  const a = at.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  pop.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, (a.left + a.right - w) / 2))}px`;
-  pop.style.top = `${a.bottom + 8 + h < innerHeight ? a.bottom + 8 : Math.max(8, a.top - h - 8)}px`;
+  const a = at.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, by = at.closest('#tools') && { left: a.right + 8, right: a.left - w - 8 }[bay.side()]; // 横に付けた道具バーからは、横に開く
+  pop.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, by || (a.left + a.right - w) / 2))}px`;
+  pop.style.top = `${Math.max(8, by ? Math.min(innerHeight - h - 8, a.top) : a.bottom + 8 + h < innerHeight ? a.bottom + 8 : a.top - h - 8)}px`;
 }
+const shut = run => () => { $('pop').close(); run(); }; // 選んだら閉じる
 for (const id of ['pop', 'pagesDlg', 'newDlg']) $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });
 const dot = (size, color, name = '', w = size) => { const i = document.createElement('i'); i.style.cssText = `width:${w}px;height:${size}px;background:${color}`; i.title = name; return i; };
 const bar = (pen, w, color, name) => dot((PALETTE[pen] ? [8, 14, 22] : [2, 4, 8])[SIZES.findIndex(s => s[1] === w)], color, name, 26); // 太さは短い線で見せる。丸だと色と紛れる
@@ -287,18 +411,20 @@ function toolMenu(at) {
   const set = f => () => { f(); use(mode); toolMenu(at); };
   if (mode === 'eraser') return menu(at, [],
     ['大きさ', RUB.map(([n, r]) => [dot(r + 6, '#8b95a8', n), set(() => { tools.rub = r; }), tools.rub === r])],
-    ['消し方', [['線ごと', set(() => { tools.part = false; }), !tools.part], ['なぞった所だけ', set(() => { tools.part = true; }), tools.part]]]);
+    ['消し方', [['線ごと', set(() => { tools.part = false; }), !tools.part], ['なぞった所だけ', set(() => { tools.part = true; }), tools.part]]],
+    ['消すもの', [['全部', set(() => { tools.only = false; }), !tools.only], ['蛍光ペンだけ', set(() => { tools.only = true; }), tools.only]]],
+    ['消したあと', [['そのまま', set(() => { tools.auto = false; }), !tools.auto], ['ペンに戻る', set(() => { tools.auto = true; }), tools.auto]]]);
   const k = tools.pen, now = kit(), tapes = page.strokes.filter(s => s.pen === 'tape');
   const all = open => () => { $('pop').close(); tapes.forEach(s => { s.open = open; }); patch(tapes.map(box)); changed(); };
   menu(at, [],
     ['太さ', SIZES.map(([n, w]) => [bar(k, w, now.color, n), set(() => { now.w = w; }), now.w === w])],
-    ['色', colorsOf(k).map(([n, c]) => [dot(24, c, n), set(() => { now.color = c; }), now.color === c])],
+    ['色', colorsOf(k).map(([n, c]) => [dot(24, c, n), set(() => { now.color = c; }), now.color === c])], ['', [['ほかの色…', () => { $('pop').close(); $('anyColor').value = now.color; $('anyColor').click(); }]]],
     [k === 'tape' ? '答えの上に引いて隠します。触れるとめくれます' : '書いたまま少し止めると、直線・丸・三角・四角に直ります', []],
     ...(k === 'tape' && tapes.length ? [['このページのテープ', [['全部隠す', all(false)], ['全部めくる', all(true)]]]] : []));
 }
 
 // 線は書き換えないので、配列の浅いコピーだけで履歴になる
-function remember() { undo.push(page.strokes.slice()); if (undo.length > 100) undo.shift(); redo = []; }
+function remember() { hist.undo.push(page.strokes.slice()); if (hist.undo.length > 100) hist.undo.shift(); hist.redo = []; }
 function step(from, to) {
   if (!from.length || cur) return;
   band.clear();
@@ -306,12 +432,22 @@ function step(from, to) {
   swap(from.pop());
   changed(); syncTools();
 }
-$('undo').onclick = () => step(undo, redo);
-$('redo').onclick = () => step(redo, undo);
+const undo = () => step(hist.undo, hist.redo), redo = () => step(hist.redo, hist.undo);
+$('undo').onclick = undo;
+$('redo').onclick = redo;
+$('anyColor').onchange = e => { kit().color = e.target.value; use('pen'); };
+const bay = dock();
+$('grip').onclick = () => menu($('grip'), [], ['道具バーの場所', Object.entries(SIDES).map(([k, name]) => [name, shut(() => bay.put(k)), bay.side() === k])], ['つまんで、画面の端まで動かしても変えられます', []]);
+$('fold').onclick = () => { // 上のバーをたたんで、紙を広くする
+  const on = $('bar').classList.toggle('fold');
+  localStorage.fold = on ? 1 : ''; $('fold').setAttribute('aria-pressed', on); $('fold').setAttribute('aria-label', on ? '上のバーを出す' : '上のバーをたたむ');
+};
+if (localStorage.fold) $('fold').click();
 addEventListener('keydown', e => {
+  if (page && !document.querySelector('dialog[open]') && ['PageUp', 'PageDown'].includes(e.key)) { e.preventDefault(); return turn(e.key === 'PageUp' ? -1 : 1); }
   if (!page || document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
   e.preventDefault();
-  e.shiftKey ? step(redo, undo) : step(undo, redo);
+  e.shiftKey ? redo() : undo();
 });
 
 // ---------- 書く ----------
@@ -373,7 +509,14 @@ const band = lasso({
   need: async list => { for (const [id, img] of await pictures({ strokes: list.filter(s => !pics.has(s.img)) })) pics.set(id, img); },
 });
 
+// 指やペンの先にあるページを、書く相手にする
+function aimAt(e) {
+  if (mode === 'lasso' && band.holds(...toPage(e))) return;
+  const i = flow && page ? at() + Math.floor(toPage(e)[1] / STEP) : -1;
+  if (i >= 0 && book.pages[i] && book.pages[i] !== page.id && focus(book.pages[i])) render();
+}
 function startStroke(e) {
+  aimAt(e);
   const [x, y] = toPage(e), base = { id: e.pointerId, touch: e.pointerType === 'touch', tokens: 0 };
   if (mode === 'lasso') { stage.setPointerCapture(e.pointerId); cur = { ...base, ...band.down(x, y) }; return; }
   if (x < 0 || y < 0 || x > PAGE_W || y > PAGE_H) return;
@@ -467,7 +610,7 @@ function flip(s) { // テープをめくる・戻す。思い出している間�
 function erase(e) {
   for (const s of samples(e)) {
     const [x, y] = toPage(s), reach = k => tools.rub / view.s + widthOf(k.pen, 0.5, k.w) / 2;
-    const near = page.strokes.filter(k => k.pen !== 'photo' && hits(k.pts, x, y, reach(k))), lid = near.filter(k => k.pen === 'tape' && !k.open);
+    const near = page.strokes.filter(k => k.pen !== 'photo' && (!tools.only || k.pen === 'marker') && hits(k.pts, x, y, reach(k))), lid = near.filter(k => k.pen === 'tape' && !k.open);
     const gone = new Set(lid.length ? lid : near); // テープで隠れている字は、テープごしに消さない
     if (!gone.size) continue;
     if (!cur.changed) { remember(); cur.changed = true; }
@@ -483,7 +626,7 @@ function finish(discard = false) {
   if (resizeLater) queueMicrotask(resized); // 線を紙に足したあとで描き直す
   if (c.kind === 'loop' || c.kind === 'drag') { band.up(c, discard); return syncTools(); }
   clearTail();
-  if (c.kind === 'erase') { if (c.changed) changed(); return syncTools(); }
+  if (c.kind === 'erase') { if (c.changed) { changed(); if (tools.auto && !discard) use('pen'); } return syncTools(); }
   if (!discard) {
     const more = stroke(board, c.tokens);
     if (more) consume(() => drain(usage, 'skill', more, Date.now()));
@@ -502,7 +645,7 @@ function finish(discard = false) {
     else {
       page.strokes.push(s);
       drawStroke(ictx, s, s.pts.length / 3 - 1);
-      if (!baseStale) { place(bctx, { s: BASE, x: 0, y: 0 }); drawStroke(bctx, s); }
+      if (!leaf.stale) { const g = leaf.base.getContext('2d'); place(g, { s: BASE, x: 0, y: 0 }); drawStroke(g, s); }
     }
   }
   saveUsage(); fx.saveSquad(); changed(); syncTools();
@@ -514,33 +657,41 @@ stage.addEventListener('pointerdown', e => {
   fx.clear();
   lastY = e.clientY;
   if (e.pointerType !== 'touch') {
-    if (gesture) { gesture = null; render(); }
-    touches.clear(); // ペンが来たら、先に触れていた手のひらは無視する
-    lastPen = e.timeStamp;
-    finish();
-    return startStroke(e);
+    if (reading) { finish(); touches.clear(); } // 見るだけのときは、ペンでも動かす
+    else {
+      if (gesture || scroll.moving || scroll.held) { gesture = null; scroll.settle(); pulling(false); rested(); } // 滑っていても、すぐ止めて書ける
+      touches.clear(); // ペンが来たら、先に触れていた手のひらは無視する
+      lastPen = e.timeStamp;
+      finish();
+      return startStroke(e);
+    }
   }
   // 手のひら対策の猶予。実機で誤動作するようなら、この600msを調整する
   if ((cur && !cur.touch) || e.timeStamp - lastPen < 600) return;
+  if (scroll.held) return;
   touches.set(e.pointerId, local(e));
   stage.setPointerCapture(e.pointerId);
+  if (touches.size === 1 && scroll.grabs(...local(e))) { gesture = null; return scroll.hold(local(e)[1]); } // 端の印をつまんだ
+  if (reading) return startGesture(e);
   if (touches.size === 1 && (finger || (mode === 'lasso' && band.holds(...toPage(e))))) return startStroke(e); // 選んだものは指でも動かせる
   finish(true);
-  startGesture();
+  startGesture(e);
 });
 stage.addEventListener('pointermove', e => {
-  if (e.pointerType === 'pen' && e.buttons) lastPen = e.timeStamp;
+  if (e.pointerType === 'pen' && e.buttons && !reading) lastPen = e.timeStamp;
   if (cur?.id === e.pointerId) return cur.kind === 'ink' ? extend(e) : cur.kind === 'erase' ? erase(e) : band.move(cur, ...toPage(e));
-  if (!touches.has(e.pointerId) || !gesture) return;
+  if (!touches.has(e.pointerId)) return;
   touches.set(e.pointerId, local(e));
-  moveGesture();
+  if (scroll.held) { scroll.slide(local(e)[1]); scroll.flash(); renderSoon(true); } else if (gesture) moveGesture(e);
 });
 for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, e => {
-  if (e.pointerType === 'pen') lastPen = e.timeStamp;
+  if (e.pointerType === 'pen' && !reading) lastPen = e.timeStamp;
   if (cur?.id === e.pointerId) finish();
-  if (!touches.delete(e.pointerId) || !gesture) return;
-  if (touches.size) return startGesture();
-  endGesture(type === 'pointerup');
+  if (!touches.delete(e.pointerId)) return;
+  if (scroll.held) return scroll.drop();
+  if (!gesture) return;
+  if (touches.size) return startGesture(e);
+  endGesture(type === 'pointerup', e);
 });
 for (const type of ['touchstart', 'touchmove']) stage.addEventListener(type, e => e.preventDefault(), { passive: false });
 
@@ -549,41 +700,74 @@ const center = () => {
   const p = [...touches.values()], [a, b = a] = p;
   return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) };
 };
-function startGesture() {
-  gesture = { from: center(), view: { ...view }, pinched: touches.size > 1 || !!gesture?.pinched, dx: 0, dy: 0, moved: gesture?.moved, at: gesture?.at ?? performance.now(), n: Math.max(touches.size, gesture?.n ?? 0) }; // at = 触れ始め、n = いちばん多いときの指の数
+function startGesture(e) { // 指が増えたり減ったりしたら、そこから測り直す
+  const old = gesture, c = center(), moving = !old && scroll.moving; // moving = 滑っているのを止めた指。タップとは数えない
+  if (moving) { scroll.flash(); }
+  // at = 触れ始め、n = いちばん多いときの指の数、v = 指が減る前の速さ、track = 速さを測る跡
+  gesture = { from: c, view: { ...view, ...scroll.start() }, pinched: touches.size > 1 || !!old?.pinched, dx: 0, dy: 0, moved: old?.moved || moving, at: old?.at ?? e.timeStamp, n: Math.max(touches.size, old?.n ?? 0), track: [[e.timeStamp, c.x, c.y]], v: old ? speed(old.track, e.timeStamp) : [0, 0], lift: e.timeStamp };
 }
-function moveGesture() {
+const pulled = () => (flow && page ? bounds().y[0] - view.y : 0); // 最後のページの下を引っぱった量
+let pulledAt = 0; // 「離すと足す」を見せ始めた時刻
+function pulling(on) {
+  const box = $('pull'), p = on ? pulled() : 0;
+  box.hidden = p < 12;
+  if (box.hidden) { pulledAt = 0; return; }
+  const last = leaves.get(book.pages.at(-1))?.p, empty = !last || (!last.strokes.length && !last.bg), go = p > 64 && !empty;
+  if (!go) pulledAt = 0; else pulledAt ||= performance.now();
+  box.classList.toggle('ready', go);
+  $('toast').classList.remove('on');
+  text(box, go ? '離すと、ページを足します' : empty ? 'このページに何か書くと、次のページを足せます' : '引っぱって、ページを足す');
+}
+function moveGesture(e) {
   const g = gesture, c = center();
   g.dx = c.x - g.from.x;
   g.dy = c.y - g.from.y;
   if (!g.moved && Math.hypot(g.dx, g.dy) < 10 && Math.abs(c.d - g.from.d) < 10) return;
+  if (!g.lock && !g.pinched) g.lock = Math.abs(g.dy) > Math.abs(g.dx) * 2 ? 'y' : Math.abs(g.dx) > Math.abs(g.dy) * 2 ? 'x' : 'xy'; // まっすぐ動かすときの、指のぶれを消す
   g.moved = true;
-  const s = g.from.d ? Math.min(6, Math.max(wholePage() * 0.9, g.view.s * c.d / g.from.d)) : g.view.s;
-  view.x = c.x - (g.from.x - g.view.x) * s / g.view.s;
-  view.y = c.y - (g.from.y - g.view.y) * s / g.view.s;
+  g.track.push([e.timeStamp, c.x, c.y]); if (g.track.length > 30) g.track.shift();
+  let s = g.from.d ? Math.min(6, Math.max(minZoom(), g.view.s * c.d / g.from.d)) : g.view.s;
+  if (g.from.d && Math.abs(c.d - g.from.d) > 10) g.zooming = true;
+  if (g.zooming && Math.abs(s / fitted() - 1) < 0.04) s = fitted(); // 幅いっぱいに吸い付く
   view.s = s;
-  clampView();
+  scroll.drag(g.lock === 'y' ? g.view.x : c.x - (g.from.x - g.view.x) * s / g.view.s, g.lock === 'x' ? g.view.y : c.y - (g.from.y - g.view.y) * s / g.view.s);
+  pulling(true);
   renderSoon(true);
 }
-function endGesture(ok) {
-  const g = gesture;
+function endGesture(ok, e) {
+  const g = gesture, more = ok && pulledAt && performance.now() - pulledAt > 150; // 勢いよく払って端に当たっただけでは足さない
   gesture = null;
-  if (g.moved) renderSoon(false);
-  else if (ok && performance.now() - g.at < 300) { // 軽く触れただけ。2本指 = 戻す、3本指 = 進む、1本指 = テープをめくる
-    if (g.n === 1) { const t = tapeAt((g.from.x - view.x) / view.s, (g.from.y - view.y) / view.s); if (t) flip(t); }
-    else if (g.n === 2 && undo.length) { step(undo, redo); toast('戻しました'); }
-    else if (g.n === 3 && redo.length) { step(redo, undo); toast('進めました'); }
-  }
+  pulling(false);
   const fits = PAGE_W * view.s <= W + 1;
-  if (ok && !g.pinched && fits && Math.abs(g.dx) > 80 && Math.abs(g.dx) > 2 * Math.abs(g.dy)) turn(g.dx < 0 ? 1 : -1);
+  if (ok && !g.pinched && fits && Math.abs(g.dx) > 80 && Math.abs(g.dx) > 2 * Math.abs(g.dy)) return turn(g.dx < 0 ? 1 : -1);
+  if (more) return turn(1, book.pages.length - 1);
+  if (g.moved) {
+    let v = speed(g.track, e.timeStamp);
+    if (!v[0] && !v[1] && e.timeStamp - g.lift < 90) v = g.v; // 2本の指は同時には離れない。先に離れた指までの速さを使う
+    if (g.zooming) v = [0, 0];
+    if (g.lock === 'x') v[1] = 0; else if (g.lock === 'y') v[0] = 0;
+    cancelAnimationFrame(queued);
+    return scroll.fling(...v, e.timeStamp - g.at < 250);
+  }
+  if (ok && e.timeStamp - g.at < 300) { // 軽く触れただけ。2本指 = 戻す、3本指 = 進む、1本指 = テープをめくる
+    if (g.n === 1) { aimAt(e); const t = tapeAt(...toPage(e)); if (t) flip(t); }
+    else if (reading) return;
+    else if (g.n === 2 && hist.undo.length) { undo(); toast('戻しました'); }
+    else if (g.n === 3 && hist.redo.length) { redo(); toast('進めました'); }
+  }
 }
+let wheelTimer = 0;
 stage.addEventListener('wheel', e => { // PCで確認するとき用
   e.preventDefault();
-  const [x, y] = local(e), s = Math.min(6, Math.max(wholePage() * 0.9, view.s * Math.exp(-e.deltaY / 500)));
+  if (!page || cur) return;
+  scroll.stop();
+  const [x, y] = local(e), s = Math.min(6, Math.max(minZoom(), view.s * Math.exp(-e.deltaY / 500)));
   if (e.ctrlKey) { view.x = x - (x - view.x) * s / view.s; view.y = y - (y - view.y) * s / view.s; view.s = s; }
   else { view.x -= e.deltaX; view.y -= e.deltaY; }
   clampView();
-  renderSoon(false);
+  scroll.flash();
+  renderSoon(true);
+  clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { if (!cur && !scroll.moving) { cancelAnimationFrame(queued); rested(); } }, 140);
 }, { passive: false });
 
 // ---------- ページとノート ----------
@@ -595,83 +779,124 @@ async function guard(fn) { // 読み書き中の連打で二重に動かさな�
   try { await fn(); } catch (e) { console.error(e); toast('読み書きに失敗しました。もう一度試してください'); }
   busy = false;
 }
-async function open(id) { // ページを読んで見せる
-  const p = await tx('readonly', (_, s) => s.get(id)), next = await pictures(p);
-  for (const i of pics.values()) i.close();
-  pics = next;
-  show(p);
-  if (book.last !== id) { book.last = id; await tx('readwrite', b => { b.put(book); }); } // 次に開いたとき、ここから続ける
+async function open(id) { // ページを読んで、上端から見せる
+  const l = await load(id), first = !page;
+  scroll.stop();
+  if (!first) { finish(lassoing()); band.clear(); }
+  if (l !== leaf) take(l);
+  if (first && W) fit(); else { view.y = 0; clampView(); }
+  rested(id);
+  scroll.flash(1600);
 }
-function show(p) {
-  band.clear();
-  page = p;
-  undo = []; redo = [];
-  baseStale = true;
-  clearTimeout(idleTimer); // 待っている大技や通知は、次に書いて止まったときに出す
-  fx.stop(); // 前のページの技を、めくった先に残さない
-  backdrop(); marks();
-  if (W) fit();
-  render(); syncTools();
-}
-const turn = by => guard(async () => {
+// 前や次のページへ。from = 数え始めるページ
+const turn = (by, from = middle()) => guard(async () => {
   finish(lassoing());
-  if (!await flush()) return;
-  const i = book.pages.indexOf(page.id) + by;
-  if (i < 0) return;
-  if (i < book.pages.length) return open(book.pages[i]);
-  if (!page.strokes.length && !page.bg) return toast('このページに何か書くと、次のページを足せます');
-  const p = blank(page.bg ? 'grid' : page.paper);
-  await edit([...book.pages, p.id], [p]);
-  await open(p.id);
+  const i = from + by, id = book.pages[i];
+  if (i < 0) return scroll.fling(0, 0);
+  if (id) return go(id);
+  const last = (await load(book.pages[from])).p;
+  if (!last.strokes.length && !last.bg) { scroll.fling(0, 0); return toast('このページに何か書くと、次のページを足せます'); }
+  await insert(from, last);
 });
+// 続けて並べているときは、そこまで動かす。離れていれば直接開く
+async function go(id) {
+  const i = book.pages.indexOf(id);
+  if (!flow || Math.abs(i - middle()) > 2) {
+    await open(id);
+    if (!still.matches && !flow) stage.animate([{ opacity: 0.3 }, { opacity: 1 }], 160);
+    return;
+  }
+  await load(id);
+  scroll.glide(-offset(i) * view.s).then(done => { if (done && page && page.id !== id) rested(id); }); // 待たない。動いている間も、ペンが触れたら書ける
+}
+async function insert(after, like = page) { // 同じ用紙のページを after の次に足して、そこへ動く
+  const p = blank(like.bg ? 'grid' : like.paper), { pages } = book;
+  await edit([...pages.slice(0, after + 1), p.id, ...pages.slice(after + 1)], [p]);
+  await go(p.id);
+}
 // ページの並びを変える。puts = 足すページ、drops = 消すページの id
 async function edit(pages, puts = [], drops = []) {
   const at = book.pages.indexOf(page.id), next = { ...book, pages, updated: Date.now() };
   await tx('readwrite', (b, s) => { puts.forEach(p => s.put(p)); drops.forEach(id => s.delete(id)); b.put(next); });
+  if (next.marks) next.marks = next.marks.filter(id => pages.includes(id));
   book = next;
-  if (drops.includes(page.id)) await open(pages[Math.min(at, pages.length - 1)]);
+  for (const id of drops) { past.delete(id); const l = leaves.get(id); if (l) { dirty.delete(l.p); if (l !== leaf) drop(l); } }
+  if (drops.includes(page.id)) { const old = leaf; page = null; await open(pages[Math.min(at, pages.length - 1)]); drop(old); }
   if (drops.length) await clean();
-  syncTools();
+  clampView(); render(); syncTools();
 }
-const clean = () => sweep([...band.images(), ...(page ? [...undo, ...redo, page.strokes].flatMap(imagesOf) : [])]);
+const clean = () => sweep([...band.images(), ...[...past.values()].flatMap(h => [...h.undo, ...h.redo]).flatMap(imagesOf), ...[...leaves.values()].flatMap(l => imagesOf(l.p.strokes))]);
 $('pagesBtn').onclick = () => guard(async () => {
   finish(lassoing());
   if (!await flush()) return;
   openPages({
-    book: () => book, page: () => page, go: id => guard(() => open(id)), edit, menu, guard, toast, blank,
+    book: () => book, page: () => page, go: id => guard(() => open(id)), edit, menu, guard, toast, blank, mark,
     async copyPage(id) { // 絵は同じものを使う。どのページからも使われなくなったら clean() が消す
       return { ...await tx('readonly', (_, s) => s.get(id)), id: newId(), tokens: 0 };
     },
-    async setPaper(id, paper) {
-      const p = id === page.id ? page : await tx('readonly', (_, s) => s.get(id));
-      p.paper = paper;
-      await tx('readwrite', (_, s) => { s.put(p); });
-      if (p === page) { backdrop(); marks(); render(); }
-    },
+    setPaper,
   });
 });
+async function setPaper(id, paper) {
+  const p = leaves.get(id)?.p ?? await tx('readonly', (_, s) => s.get(id));
+  p.paper = paper;
+  await tx('readwrite', (_, s) => { s.put(p); });
+  if (p === page) { backdrop(); marks(); }
+  render();
+}
+async function mark(id = page.id) { // しおりを付ける・外す
+  const on = !book.marks?.includes(id);
+  book.marks = on ? [...book.marks ?? [], id] : book.marks.filter(x => x !== id);
+  await tx('readwrite', b => { b.put(book); });
+  syncTools();
+  return on;
+}
 $('closePages').onclick = () => $('pagesDlg').close();
-$('prev').onclick = () => turn(-1);
-$('next').onclick = () => turn(1);
+$('mark').onclick = () => guard(async () => toast(await mark() ? 'しおりを付けました。ページの一覧で、しおりだけを見られます' : 'しおりを外しました'));
+$('addPage').onclick = () => guard(async () => { finish(lassoing()); scroll.settle(); rested(); await insert(at()); });
+function read(on) { // 見るだけ。ペンでも指でも動かせて、書けない。テープはめくれる
+  finish(lassoing()); band.clear();
+  reading = on;
+  $('note').classList.toggle('reading', on);
+  syncTools();
+}
+$('read').onclick = () => { read(!reading); toast(reading ? '見るだけにしました。もう一度押すと書けます' : '書けるようにしました'); };
+$('more').onclick = () => {
+  const flowTo = on => shut(() => { flow = on; localStorage.paging = on ? 'all' : 'one'; if (Math.abs(view.s - W / PAGE_W) < 0.01 || !on) view.s = fitted(); view.y = 0; clampView(); render(); scroll.flash(1600); });
+  menu($('more'), [
+    ['次にページを足す', shut(() => $('addPage').click())],
+    ['PDFを足す', shut(() => $('pdfAdd').click())],
+    ['PDFで書き出す', shut(() => $('pdfOut').click())],
+    ['このページを全部消す', shut(() => { if (!page.strokes.length) return; finish(lassoing()); band.clear(); remember(); swap([]); changed(); syncTools(); toast('全部消しました。「戻す」で元に戻せます'); }), 'danger'],
+  ], ['このページの用紙', Object.entries(PAPERS).map(([k, name]) => [name, shut(() => guard(() => setPaper(page.id, k))), k === (page.paper ?? 'grid')])],
+  ['ページの並べ方', [['上下に続ける', flowTo(true), flow], ['1枚ずつ', flowTo(false), !flow]]],
+  ['道具バーの場所', Object.entries(SIDES).map(([k, name]) => [name, shut(() => bay.put(k)), bay.side() === k])]);
+};
 
 async function openBook(b) {
-  page = null; book = b;
+  closeBook();
+  book = b;
   $('library').hidden = true;
-  $('note').hidden = $('back').hidden = false;
+  $('note').hidden = false;
+  $('bar').classList.add('slim');
+  read(false);
   await open(b.pages.includes(b.last) ? b.last : b.pages.at(-1));
+  if (!localStorage.dockTip) { localStorage.dockTip = 1; toast('道具バーは、つまんで左右や下へ動かせます'); }
 }
 $('back').onclick = () => guard(async () => {
   finish(lassoing());
   if (!await flush()) return;
   band.clear();
-  book = page = null;
+  closeBook();
   clearTimeout(idleTimer);
   waiting = []; ready = false;
   fx.stop();
-  $('note').hidden = $('back').hidden = true;
+  $('note').hidden = true;
+  $('bar').classList.remove('slim');
   $('library').hidden = false;
   await listBooks();
 });
+function closeBook() { scroll.stop(); book = page = leaf = null; W = 0; for (const l of [...leaves.values()]) drop(l); past.clear(); }
 const makeBook = (title, pages) => ({ id: newId(), title, updated: Date.now(), tokens: 0, pages });
 $('newBook').onclick = () => { $('bookName').value = '無題のノート'; $('newDlg').showModal(); $('bookName').select(); };
 $('cancelBook').onclick = () => $('newDlg').close();
@@ -749,8 +974,9 @@ $('pdfFile').onchange = () => guard(async () => {
     await clean();
   }
 });
-$('pdfOut').onclick = () => guard(async () => {
-  const c = document.createElement('canvas'), { pages, title } = book;
+$('pdfOut').onclick = () => guard(async () => { finish(lassoing()); if (await flush()) await exportPdf(book); });
+async function exportPdf({ pages, title }) {
+  const c = document.createElement('canvas');
   c.width = 1800; c.height = Math.round(1800 * PAGE_H / PAGE_W);
   const g = c.getContext('2d');
   async function* shots() {
@@ -766,7 +992,7 @@ $('pdfOut').onclick = () => guard(async () => {
   const pdf = await writePdf(shots());
   toast(`${pages.length}ページのPDFを作りました`);
   await give(pdf, `${title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`);
-});
+}
 // できたファイルを渡す。iPad では共有の画面を開き、開けなければ保存にする
 async function give(blob, name) {
   const files = [new File([blob], name, { type: blob.type })];
@@ -778,35 +1004,61 @@ async function give(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
+// 一覧の並べ方。star = お気に入りだけ
+const COVERS = { 紺: '#1c2b4a', 青: '#2f66e0', 緑: '#13804f', 黄: '#d9a400', 橙: '#d9661f', 赤: '#c23030', 桃: '#d0257f', 紫: '#7a35c9' };
+let shelf = { by: 'date', star: false };
+try { shelf = { ...shelf, ...JSON.parse(localStorage.shelf) }; } catch {}
+const arrange = more => shut(() => { Object.assign(shelf, more); localStorage.shelf = JSON.stringify(shelf); guard(listBooks); });
+$('sort').onclick = () => menu($('sort'), [],
+  ['並べ方', [['新しい順', arrange({ by: 'date' }), shelf.by === 'date'], ['名前順', arrange({ by: 'name' }), shelf.by === 'name']]],
+  ['見せるもの', [['全部', arrange({ star: false }), !shelf.star], ['お気に入りだけ', arrange({ star: true }), shelf.star]]]);
+$('find').oninput = () => sift();
+const plain = s => s.normalize('NFKC').toLowerCase();
+function sift() { // 名前と、お気に入りでしぼる
+  const word = plain($('find').value.trim()), items = [...$('books').children].slice(1);
+  for (const li of items) li.hidden = !plain(li.dataset.title).includes(word) || (shelf.star && !li.dataset.star);
+  $('newBook').parentElement.hidden = !!word || shelf.star;
+  $('empty').hidden = items.some(li => !li.hidden) || !(word || shelf.star);
+  $('empty').textContent = word ? `「${$('find').value.trim()}」という名前のノートはありません` : 'お気に入りのノートはまだありません。ノートの右上の … から付けられます';
+}
 async function listBooks() {
-  const books = (await tx('readonly', b => b.getAll())).sort((a, b) => b.updated - a.updated);
-  const items = [];
-  for (const b of books) {
+  const books = (await tx('readonly', b => b.getAll())).sort((a, b) => (shelf.by === 'name' ? a.title.localeCompare(b.title, 'ja', { numeric: true }) : b.updated - a.updated));
+  const save = (b, more) => tx('readwrite', s => { s.put({ ...b, ...more }); });
+  $('sort').textContent = `${shelf.by === 'name' ? '名前順' : '新しい順'}${shelf.star ? '・お気に入り' : ''}`;
+  $('books').replaceChildren($('newBook').parentElement, ...books.map(b => {
     const li = document.createElement('li');
+    li.dataset.title = b.title; if (b.star) li.dataset.star = 1;
     const card = button(li, '<canvas></canvas><strong></strong><small></small>', '', () => guard(() => openBook(b)));
     card.className = 'open';
+    card.firstChild.style.setProperty('--cover', b.color ?? '');
     card.querySelector('strong').textContent = b.title;
-    card.querySelector('small').textContent = `${b.pages.length}ページ · ${fmt(b.tokens)} tokens`;
+    if (b.star) card.querySelector('strong').insertAdjacentHTML('afterbegin', '<span class="star" role="img" aria-label="お気に入り">★ </span>');
+    card.querySelector('small').textContent = `${new Date(b.updated).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} · ${b.pages.length}ページ · ${fmt(b.tokens)} tokens`;
     thumb(card.querySelector('canvas'), b.pages[0]);
-    const ops = document.createElement('div');
-    ops.className = 'ops';
-    button(ops, '名前を変更', `${b.title}の名前を変更`, () => guard(async () => {
-      const title = prompt('ノートの名前', b.title)?.trim();
-      if (!title) return;
-      await tx('readwrite', s => { s.put({ ...b, title }); });
-      await listBooks();
-    }));
-    button(ops, '削除', `${b.title}を削除`, () => guard(async () => {
-      if (!confirm(`「${b.title}」の${b.pages.length}ページをすべて削除します。元に戻せません。`)) return;
-      await tx('readwrite', (bs, s) => { bs.delete(b.id); for (const id of b.pages) s.delete(id); });
-      await clean();
-      await listBooks();
-    })).className = 'danger';
-    li.append(ops);
-    items.push(li);
-  }
-  $('books').replaceChildren(...items);
-  $('empty').hidden = books.length > 0;
+    const act = fn => shut(() => guard(async () => { await fn(); await listBooks(); }));
+    const more = button(li, '<svg><use href="#i-more"/></svg>', `${b.title}の操作`, () => menu(more, [
+      ['名前を変更', act(async () => { const title = prompt('ノートの名前', b.title)?.trim(); if (title) await save(b, { title }); })],
+      [b.star ? 'お気に入りから外す' : 'お気に入りに入れる', act(() => save(b, { star: !b.star }))],
+      ['複製', act(async () => { // 絵は同じものを指すだけ
+        const pages = [], marks = [];
+        for (const id of b.pages) {
+          const p = { ...await tx('readonly', (_, s) => s.get(id)), id: newId() };
+          await tx('readwrite', (_, s) => { s.put(p); });
+          pages.push(p.id); if (b.marks?.includes(id)) marks.push(p.id);
+        }
+        await save(b, { id: newId(), title: `${b.title} のコピー`, updated: Date.now(), pages, marks, last: pages[0] });
+      })],
+      ['PDFで書き出す', shut(() => guard(() => exportPdf(b)))],
+      ['削除', act(async () => {
+        if (!confirm(`「${b.title}」の${b.pages.length}ページをすべて削除します。元に戻せません。`)) return;
+        await tx('readwrite', (bs, s) => { bs.delete(b.id); for (const id of b.pages) s.delete(id); });
+        await clean();
+      }), 'danger'],
+    ], ['背表紙の色', Object.entries(COVERS).map(([name, c]) => [dot(24, c, name), act(() => save(b, { color: c })), (b.color ?? COVERS.紺) === c])]));
+    more.className = 'ops';
+    return li;
+  }));
+  sift();
 }
 
 // ---------- バックアップ ----------
@@ -843,6 +1095,8 @@ $('file').onchange = () => guard(async () => {
 });
 
 // ---------- 使用量の表示 ----------
+// ノートを開いている間は、体力の数字を下の段にまとめて出す（#limits）
+for (const [k, name] of [['week', '週'], ['five', '5時間']]) $('limits').insertAdjacentHTML('beforeend', `<b>${name}</b><i id="${k}Pct"></i><small id="${k}Left"></small>`);
 const pct = () => ({ five: usage.five.used / usage.max.five * 100, week: usage.week.used / usage.max.week * 100 });
 const left = ms => {
   const m = Math.ceil(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
@@ -890,7 +1144,9 @@ const bars = Object.keys(WINDOWS).map(k => ({ k, box: $(k), hp: null, at: 0, tim
 function boss(b, now) {
   const { used } = usage[b.k], max = usage.max[b.k], next = Math.max(0, 1 - used / max), was = b.hp;
   text(b.Note, usage[b.k].start ? `${left(usage[b.k].start + WINDOWS[b.k] - now)}後に回復` : '未使用');
+  text($(`${b.k}Left`), usage[b.k].start ? left(usage[b.k].start + WINDOWS[b.k] - now) : '未使用');
   if (cur && next < was && now - b.at < 400) return;
+  text($(`${b.k}Pct`), next ? `${Math.ceil(next * 100)}%` : `+${fmt(used - max)}`); $(`${b.k}Pct`).classList.toggle('down', !next);
   text(b.Hp, next ? `残り ${fmt(max - used)} / ${fmt(max)}` : `上限に到達 +${fmt(used - max)}`);
   if (next === was) return;
   b.hp = next; b.at = now;
@@ -920,7 +1176,7 @@ function glow(at) {
 let spot = null, spotAt = 0;
 function settle(box, now) {
   // 数字そのものは字に重ねない。上の赤いダメージは一瞬なので、ほかに空きがなければ字の後ろに出してよい
-  const top = combo.above(), body = (x, y, w, h) => fx.cover(x, y + top, w, h - top), crowd = (...r) => { const b = body(...r); return b ? 0.2 + b : fx.cover(...r) * 0.05; };
+  const top = combo.above(), body = (x, y, w, h) => fx.cover(x, y + top, w, h - top) || beside(x, y + top, w, h - top), crowd = (...r) => { const b = body(...r); return b ? 0.2 + b : fx.cover(...r) * 0.05; };
   const w = Math.max(combo.width(), 180) + 30, h = combo.height(), at = [(spot?.[0] ?? W) - w, spot?.[1] ?? 0], pen = fx.nib();
   if (box.hidden || now - spotAt > 1200) {
     const [x, y] = seat(crowd, W, H, w, h, at, pen);
