@@ -115,7 +115,7 @@ export const height = () => (TOP + (cap + 30) * 1.25) * unit; // いちばん大
 
 function step(at) { frame = 0; if (!art[0] || box.hidden) return; if (onBeat(at)) draw(at); else frame = requestAnimationFrame(step); }
 function draw(at) {
-  const dt = before ? Math.min(0.05, (at - before) / 1000) : 0.016; before = at;
+  const dt = before ? Math.max(0.001, Math.min(0.05, (at - before) / 1000)) : 0.016; before = at; // 同じ時刻のコマが続くことがある。0 で割らない
   let busy = !!next;
   if (next) { paintGlyphs(next, CHARS.slice(todo, todo += 3)); if (todo >= CHARS.length) { flip(next); sheen = 0; next = null; } }
   // 増える

@@ -494,7 +494,7 @@ function bandLow() {
 let cur = null;        // 書いている途中の線（kind: 'ink'）、または消しゴム（'erase'）、投げ縄（'loop' 'drag'）の動き
 const writing = () => cur?.kind === 'ink';
 const lassoing = () => cur?.kind === 'loop' || cur?.kind === 'drag';
-let lastPen = -1e9;    // 最後にペンが触れた時刻
+let lastPen = -1e9, penSpot = [0, 0]; // 最後にペンが触れた（近づいた）時刻と場所
 const touches = new Map();
 let gesture = null;
 
@@ -685,6 +685,28 @@ function finish(discard = false) {
   saveUsage(); fx.saveSquad(); changed(); syncTools();
 }
 
+// ---------- 手のひら ----------
+// 紙に手を置いても、紙が動かないようにする。ペンが来る前に動いてしまった分は、ペンが触れたときに元へ戻す
+const palms = new Map(); // 手のひらとみなした接触。離れるまで使わない
+let before = null; // 最初の指が触れたときの見え方。up = 最後の指が離れた時刻、wild = 拡大や端の印など、手のひらでは大きく動くもの、back = 軽く触れて起きたことを取り消す
+const PALM = 100; // これより幅の広い接触（約19mm）は手のひら。実機に合わせて調整する
+const close = (p, q, r) => Math.hypot(p[0] - q[0], p[1] - q[1]) < r;
+const penAt = e => { lastPen = e.timeStamp; penSpot = local(e); };
+const wary = e => e.timeStamp - lastPen < 3000 && close(local(e), penSpot, 400); // 書いた直後の、ペンの近く。手を置き直しやすい
+function palm(sure) { // いま触れているものを手のひらとみなす。sure = 大きく動いていても戻す
+  const b = before, now = { ...view }, moved = gesture?.moved || scroll.moving || scroll.held;
+  for (const [id, p] of touches) palms.set(id, p);
+  touches.clear(); gesture = before = null; pulling(false);
+  if (scroll.held) scroll.drop();
+  scroll.stop();
+  if (b?.back) { b.back(); $('toast').classList.remove('on'); }
+  const y = b && view.y + offset(book.pages.indexOf(b.id)) * view.s;
+  if (b && (flow || b.id === page.id) && book.pages.includes(b.id) && (sure || b.wild || close([view.x, y], [b.x, b.y], 80))) Object.assign(view, { s: b.s, x: b.x, y: b.y - offset(book.pages.indexOf(b.id)) * b.s });
+  scroll.settle();
+  if (moved || ['x', 'y', 's'].some(k => now[k] !== view[k])) rested();
+}
+addEventListener('click', e => { if (cur && !cur.touch && e.isTrusted) { e.preventDefault(); e.stopPropagation(); } }, true); // 書いている間に手がボタンに当たっても押さない
+
 stage.addEventListener('pointerdown', e => {
   if (!page || busy || (e.pointerType === 'mouse' && e.button)) return; // busy = ページ切り替え中
   clearTimeout(idleTimer);
@@ -693,35 +715,51 @@ stage.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'touch') {
     if (reading) { finish(); touches.clear(); } // 見るだけのときは、ペンでも動かす
     else {
-      if (gesture || scroll.moving || scroll.held) { gesture = null; scroll.settle(); pulling(false); rested(); } // 滑っていても、すぐ止めて書ける
-      touches.clear(); // ペンが来たら、先に触れていた手のひらは無視する
-      lastPen = e.timeStamp;
-      finish();
+      const c = cur;
+      finish(!!c?.touch); // 指で書く設定でも、手のひらの線は残さない
+      if (c?.touch && c.changed) undo();
+      if (before && e.timeStamp - before.up > 300) before = null; // 指で動かし終えている
+      palm(before && e.timeStamp - before.t < 1500 && [...touches.values()].some(p => close(p, local(e), 400))); // 滑っていても、すぐ止めて書ける
+      penAt(e);
       return startStroke(e);
     }
   }
-  // 手のひら対策の猶予。実機で誤動作するようなら、この600msを調整する
-  if ((cur && !cur.touch) || e.timeStamp - lastPen < 600) return;
+  if (e.isPrimary) palms.clear();
+  const big = e.width > PALM;
+  // 書いている間と、書いてから0.6秒の間に触れたもの、手のひらのそばに触れたものは使わない
+  if (big || (cur && !cur.touch) || e.timeStamp - lastPen < 600 || [...palms.values()].some(p => close(p, local(e), 250))) {
+    palms.set(e.pointerId, local(e));
+    if (big && touches.size) { finish(true); palm(true); }
+    return;
+  }
   if (scroll.held) return;
+  if (!touches.size) before = { ...view, id: page.id, t: e.timeStamp, up: Infinity };
   touches.set(e.pointerId, local(e));
+  if (touches.size > 1) before.wild = true;
   stage.setPointerCapture(e.pointerId);
-  if (touches.size === 1 && scroll.grabs(...local(e))) { gesture = null; return scroll.hold(local(e)[1]); } // 端の印をつまんだ
+  if (touches.size === 1 && scroll.grabs(...local(e))) { gesture = null; before.wild = true; return scroll.hold(local(e)[1]); } // 端の印をつまんだ
   if (reading) return startGesture(e);
   if (touches.size === 1 && (finger || (mode === 'lasso' && band.holds(...toPage(e))))) return startStroke(e); // 選んだものは指でも動かせる
   finish(true);
   startGesture(e);
 });
 stage.addEventListener('pointermove', e => {
-  if (e.pointerType === 'pen' && e.buttons && !reading) lastPen = e.timeStamp;
+  if (e.pointerType === 'pen' && !reading) penAt(e); // 触れる前の、近づいただけのときも含む
+  if (e.width > PALM && touches.has(e.pointerId)) { finish(true); return palm(e.timeStamp - before.t < 1000); } // 置いた手が広がった
   if (cur?.id === e.pointerId) return cur.kind === 'ink' ? extend(e) : cur.kind === 'erase' ? erase(e) : band.move(cur, ...toPage(e));
+  if (palms.has(e.pointerId)) palms.set(e.pointerId, local(e));
   if (!touches.has(e.pointerId)) return;
   touches.set(e.pointerId, local(e));
   if (scroll.held) { scroll.slide(local(e)[1]); scroll.flash(); renderSoon(true); } else if (gesture) moveGesture(e);
 });
 for (const type of ['pointerup', 'pointercancel']) stage.addEventListener(type, e => {
-  if (e.pointerType === 'pen' && !reading) lastPen = e.timeStamp;
-  if (cur?.id === e.pointerId) finish();
+  if (e.pointerType === 'pen' && !reading) penAt(e);
+  palms.delete(e.pointerId);
+  const lost = type === 'pointercancel' && touches.has(e.pointerId); // iPad が手のひらなどと判断して取り消した
+  if (cur?.id === e.pointerId) finish(lost);
+  if (lost) return palm();
   if (!touches.delete(e.pointerId)) return;
+  if (!touches.size) before.up = e.timeStamp;
   if (scroll.held) return scroll.drop();
   if (!gesture) return;
   if (touches.size) return startGesture(e);
@@ -738,7 +776,7 @@ function startGesture(e) { // 指が増えたり減ったりしたら、そこ�
   const old = gesture, c = center(), moving = !old && scroll.moving; // moving = 滑っているのを止めた指。タップとは数えない
   if (moving) { scroll.flash(); }
   // at = 触れ始め、n = いちばん多いときの指の数、v = 指が減る前の速さ、track = 速さを測る跡
-  gesture = { from: c, view: { ...view, ...scroll.start() }, pinched: touches.size > 1 || !!old?.pinched, dx: 0, dy: 0, moved: old?.moved || moving, at: old?.at ?? e.timeStamp, n: Math.max(touches.size, old?.n ?? 0), track: [[e.timeStamp, c.x, c.y]], v: old ? speed(old.track, e.timeStamp) : [0, 0], lift: e.timeStamp };
+  gesture = { wary: old ? old.wary : wary(e), from: c, view: { ...view, ...scroll.start() }, pinched: touches.size > 1 || !!old?.pinched, dx: 0, dy: 0, moved: old?.moved || moving, at: old?.at ?? e.timeStamp, n: Math.max(touches.size, old?.n ?? 0), track: [[e.timeStamp, c.x, c.y]], v: old ? speed(old.track, e.timeStamp) : [0, 0], lift: e.timeStamp };
 }
 const pulled = () => (flow && page ? bounds().y[0] - view.y : 0); // 最後のページの下を引っぱった量
 let pulledAt = 0; // 「離すと足す」を見せ始めた時刻
@@ -757,8 +795,14 @@ function moveGesture(e) {
   g.dx = c.x - g.from.x;
   g.dy = c.y - g.from.y;
   if (!g.moved && Math.hypot(g.dx, g.dy) < 10 && Math.abs(c.d - g.from.d) < 10) return;
+  if (g.wary) { // 書いた直後の近くでは、30px動くまで待ってから、そこを起点に動かす
+    g.drift = true;
+    if (Math.hypot(g.dx, g.dy) > 30 || Math.abs(c.d - g.from.d) > 30) Object.assign(g, { wary: false, from: c, view: { ...view }, track: [[e.timeStamp, c.x, c.y]] });
+    return;
+  }
   if (!g.lock && !g.pinched) g.lock = Math.abs(g.dy) > Math.abs(g.dx) * 2 ? 'y' : Math.abs(g.dx) > Math.abs(g.dy) * 2 ? 'x' : 'xy'; // まっすぐ動かすときの、指のぶれを消す
   g.moved = true;
+  if (touches.size > 2) return; // 3本以上は、軽く触れる操作だけ。手のひらでも起きる
   g.track.push([e.timeStamp, c.x, c.y]); if (g.track.length > 30) g.track.shift();
   let s = g.from.d ? Math.min(6, Math.max(minZoom(), g.view.s * c.d / g.from.d)) : g.view.s;
   if (g.from.d && Math.abs(c.d - g.from.d) > 10) g.zooming = true;
@@ -783,11 +827,11 @@ function endGesture(ok, e) {
     cancelAnimationFrame(queued);
     return scroll.fling(...v, e.timeStamp - g.at < 250);
   }
-  if (ok && e.timeStamp - g.at < 300) { // 軽く触れただけ。2本指 = 戻す、3本指 = 進む、1本指 = テープをめくる
-    if (g.n === 1) { aimAt(e); const t = tapeAt(...toPage(e)); if (t) flip(t); }
+  if (ok && !g.drift && e.timeStamp - g.at < 300) { // 軽く触れただけ。2本指 = 戻す、3本指 = 進む、1本指 = テープをめくる
+    if (g.n === 1) { aimAt(e); const t = tapeAt(...toPage(e)); if (t) { flip(t); before.back = () => flip(t); } }
     else if (reading) return;
-    else if (g.n === 2 && hist.undo.length) { undo(); toast('戻しました'); }
-    else if (g.n === 3 && hist.redo.length) { redo(); toast('進めました'); }
+    else if (g.n === 2 && hist.undo.length) { undo(); before.back = redo; toast('戻しました'); }
+    else if (g.n === 3 && hist.redo.length) { redo(); before.back = undo; toast('進めました'); }
   }
 }
 let wheelTimer = 0;
@@ -841,6 +885,7 @@ async function go(id) {
     return;
   }
   await load(id);
+  if (cur) return; // 読んでいる間に書き始めた。紙を動かすと線が飛ぶ
   scroll.glide(-offset(i) * view.s).then(done => { if (done && page && page.id !== id) rested(id); }); // 待たない。動いている間も、ペンが触れたら書ける
 }
 async function insert(after, like = page) { // 同じ用紙のページを after の次に足して、そこへ動く
