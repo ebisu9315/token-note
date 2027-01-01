@@ -1,4 +1,4 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, renew, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onFrame } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, renew, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, scribbling, seat, speed, parseBackup, onFrame } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
@@ -9,7 +9,7 @@ import { dock, SIDES } from './dock.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
 import { berth } from './cutin.js';
-import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
+import { MARKS, effect, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
 import * as grow from './growth.js';
 import { openSquad } from './squad.js';
 import { openRaids, openStaff, wire, tile, emblem, FOE } from './base.js';
@@ -582,7 +582,7 @@ function aimAt(e) {
 }
 function startStroke(e) {
   aimAt(e);
-  const [x, y] = toPage(e), base = { id: e.pointerId, touch: e.pointerType === 'touch', tokens: 0 };
+  const [x, y] = toPage(e), base = { id: e.pointerId, touch: e.pointerType === 'touch', tokens: 0, full: 0 };
   if (roping()) { stage.setPointerCapture(e.pointerId); cur = { ...base, ...band.down(x, y, mode === 'rect') }; return; }
   if (x < 0 || y < 0 || x > PAGE_W || y > PAGE_H) return;
   stage.setPointerCapture(e.pointerId);
@@ -595,8 +595,9 @@ function startStroke(e) {
   charge(1); // 点を打つだけでも少し減る
   drawTail(e);
 }
+// ぐちゃぐちゃ消しは、書いた分の半分しか減らさない。書き終わるまで分からないので、それらしくなったら半分に届くまで待ち、違ったら残りを finish で足す
 function charge(units) {
-  const c = consume(() => spend(usage, cur.pen, units, cur.pts.at(-1), Date.now(), cur.w));
+  const c = consume(() => spend(usage, cur.pen, units, cur.pts.at(-1), Date.now(), cur.w, c => { cur.full += c; return Math.max(0, cur.full * (cur.half ? 0.5 : 1) - cur.tokens); }));
   cur.tokens += c;
   run.wrote += c;
 }
@@ -607,7 +608,7 @@ function strike(kind, k) {
   const { hits, dp } = k ? act(board, k.op, k.skill, base, fx.members(), { left, grand: kind === 'grand' }) : { hits: [base], dp: 0 }, mine = run;
   if (kind !== 'grand') run.wrote = 0;
   hits.forEach((n, i) => setTimeout(() => { if (run === mine) land(n, kind, i, k); }, i * 70));
-  if (k) fx.tell(k, describe(EFFECTS[k.op][k.skill - 1], true));
+  if (k) fx.tell(k, describe(effect(k.op, k.skill), true));
   const was = meter();
   usage.dp += dp / 100 * fx.CHARGE * usage.rate;
   gauge(was);
@@ -640,6 +641,7 @@ function consume(use, edge = 1) { // edge = ボスの弱点を突いた倍率
 function add(x, y, p) {
   const { pts } = cur, n = pts.length;
   pts.push(x, y, p);
+  if (!cur.half && !cur.whole && n % 30 === 0) cur.half = scribbling(cur.raw);
   charge(Math.hypot(x - pts[n - 3], y - pts[n - 2]));
   if (!cur.whole && n / 3 - cur.inked >= PILE) pile();
 }
@@ -705,7 +707,10 @@ function finish(discard = false) {
   if (c.kind === 'loop' || c.kind === 'drag') { band.up(c, discard); return syncTools(); }
   clearTail();
   if (c.kind === 'erase') { if (c.changed) { changed(); if (tools.auto && !discard) use('pen'); } return syncTools(); }
+  const gone = discard || c.whole ? new Set() : scribbled(c.raw, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
   if (!discard) {
+    const due = c.full * (gone.size ? 0.5 : 1) - c.tokens;
+    if (due > 0) { consume(() => drain(usage, c.pen, due, Date.now())); c.tokens += due; run.wrote += due; }
     const more = stroke(board, c.tokens);
     if (more) consume(() => drain(usage, 'skill', more, Date.now()));
     fx.lift(); combo.beat(run.tokens);
@@ -715,7 +720,6 @@ function finish(discard = false) {
   const s = { pen: c.pen, color: c.color, ...(c.w && { w: c.w }), pts: Float32Array.from(c.whole ? c.pts : sharpen(c.pts, c.pen, c.w, c.sharp)) }, tap = !discard && c.far < 3 && tapeAt(c.pts[0], c.pts[1]);
   if (discard || tap || (c.pen === 'tape' && c.far < 3)) { patch([box(s)]); if (tap) flip(tap); }
   else {
-    const gone = c.whole ? new Set() : scribbled(c.raw, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
     remember();
     if (gone.size) { // 下の線ごと消え、ぐちゃぐちゃ自体も残さない
       swap(page.strokes.filter(k => !gone.has(k)), [s]);
@@ -1289,7 +1293,7 @@ function over(won, quit) { // 倒した（won = 結果）、時間切れ、ま�
   saveUsage();
   if (!won) return soon(() => { toast(quit ? '撤退しました' : `時間切れです。${$('raidName').textContent} は去りました。素材はもらえません`); return 2500; });
   const { raid: r, sec, first, got } = won, time = `${Math.floor(sec / 60)}分${sec % 60}秒`;
-  soon(() => (fx.announce({ title: '作戦完了', sub: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandSpot()) ? 2100 : 1));
+  soon(() => (fx.announce({ title: '作戦完了', sub: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id]?.[1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandSpot()) ? 2100 : 1));
   soon(() => loot(first ? `${r.id} 初回の報酬つき` : `${r.id} の報酬`, got));
 }
 // 体力バーが消えるとき。倒した = 光って砕け散る。時間切れ = 残った体力が灰になり、右へ流れて消える

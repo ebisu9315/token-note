@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { STATS } from './stats.js';
+import { GEAR } from './gear.js';
 import * as g from './growth.js';
 
 const fresh = (raw = { lmd: 0 }, times) => g.load(raw, times), ids = Object.keys(OPERATORS);
@@ -52,12 +53,46 @@ test('昇進: 上限の LV と素材がそろって初めてできる。全員�
   }
 });
 
-test('昇進の素材は、どれも作戦か加工で手に入る', () => {
+test('昇進・スキル・モジュールの素材は、どれも作戦か加工で手に入る', () => {
   const got = new Set(Object.values(g.RAIDS).flatMap(r => r.drop.map(d => String(d[0]))));
   for (let n = -1; n !== got.size;) { n = got.size; for (const [id, [, l]] of Object.entries(g.RECIPES)) if (l.every(x => got.has(String(x[0])))) got.add(id); }
-  for (const op of ids) for (const l of STATS[op].cost) for (const [id] of l) assert.ok(g.ITEMS[id] && got.has(String(id)), `${op}: ${g.ITEMS[id]}`);
+  for (const op of ids) for (const l of [...STATS[op].cost, ...GEAR[op].all, ...GEAR[op].skills.flatMap(s => s.cost), ...GEAR[op].mods.flatMap(m => m.cost)]) for (const [id] of l) assert.ok(+id === g.LMD || (g.ITEMS[id] && got.has(String(id))), `${op}: ${id} ${g.ITEMS[id]}`);
   fresh({ lmd: 200, items: { 30012: 5 } }); assert.ok(g.craft(30013)); assert.deepEqual([g.depot.items, g.has(g.LMD)], [{ 30013: 1 }, 0]); assert.ok(!g.craft(30013));
-  fresh(); const w = g.wants(['chen']); g.give(Object.entries(w).map(([id, n]) => [+id, n])); assert.deepEqual(g.wants(['chen']), {});
+  fresh(); for (let i = 0; i < 2; i++) g.give(Object.entries(g.wants(['chen'])).map(([id, n]) => [+id, n])); assert.deepEqual(g.wants(['chen']), {}); // 昇進の分、スキルの分の順に足りなくなる
+});
+
+test('スキル: LV7 まで共通で上げ、昇進2から1つずつ特化3まで。条件と素材がそろわないとできない', () => {
+  for (const op of ids) {
+    fresh(); const top = g.topRank(op), n = GEAR[op].skills.length;
+    assert.equal(g.skillStep(op, 1), 1); assert.ok(!g.train(op, 0), op);
+    for (let k = 0; k < 9; k++) { const c = g.skillCost(op, 0); if (c) { assert.ok(c.every(([, n]) => Number.isInteger(n) && n > 0)); g.give(c); } g.train(op, 0); }
+    assert.equal(g.skillLv(op), 4); assert.match(g.skillGate(op, 0), /昇進1/); // 未昇進では LV4 まで
+    g.depot.ranks[op] = [1, 1, 0]; g.give([...Object.keys(g.ITEMS).map(id => [+id, 999]), [g.LMD, 1e8]]);
+    while (g.train(op, 0)); assert.equal(g.skillLv(op), 7); assert.ok(!g.train(op, 1), op);
+    g.depot.ranks[op] = [top, 1, 0];
+    for (let i = 1; i <= n; i++) { while (g.train(op, i)); assert.equal(g.mastery(op, i), top > 1 ? 3 : 0, op); assert.equal(g.skillCost(op, i), null); }
+    const s = JSON.stringify(g.depot); fresh(JSON.parse(s)); assert.equal(JSON.stringify(g.depot), s);
+  }
+  fresh({ lmd: 0, skills: { chen: [99, -1, 'x', 9], kroos: [3, 3], zz: [1] } }); assert.deepEqual(g.depot.skills, { chen: [7, 0, 0, 3], kroos: [3, 0] });
+});
+
+test('モジュール: 昇進2の LV60 から。作ると付き、付け替えられ、強くなる', () => {
+  for (const op of ids.filter(op => GEAR[op].mods.length)) {
+    fresh(); g.depot.ranks[op] = [2, 59, 0]; g.give([...Object.keys(g.ITEMS).map(id => [+id, 999]), [g.LMD, 1e8]]); assert.ok(!g.build(op, 1));
+    g.depot.ranks[op] = [2, 60, 0]; assert.equal(g.module(op), null); let was = g.might(op);
+    for (let i = 1; i <= GEAR[op].mods.length; i++) {
+      for (let k = 1; k <= 3; k++) { assert.ok(g.build(op, i), op); const m = g.module(op); assert.deepEqual([m.i, m.lv], [i, k]); assert.ok(!/undefined|NaN/.test(m.say), m.say); const now = g.might(op); for (const key of ['talent', 'grace', 'pow']) assert.ok(now[key] >= (k > 1 || i < 2 ? was[key] : 0) - 1e-9, `${op} ${m.type} ${key}`); was = now; }
+      assert.ok(!g.build(op, i) && g.modCost(op, i) === null);
+    }
+    g.equip(op, 1); assert.equal(g.module(op).i, 1); const on = g.might(op).pow; g.equip(op, 0); assert.ok(g.module(op) === null && g.might(op).pow <= on);
+  }
+  assert.ok(ids.every(op => OPERATORS[op].star < 4 || GEAR[op].mods.length));
+  fresh({ lmd: 0, mods: { chen: [2, 1, 0], surtr: [1, 7], kroos: [1, 1] } }); assert.deepEqual(g.depot.mods, { chen: [0, 1, 0], surtr: [1, 3] }); // 持っていないものは付けられない
+});
+
+test('足りない素材は、何に要るかも分かる。昇進 → スキル → モジュールの順', () => {
+  fresh(); assert.ok(Object.values(g.lacks(['chen'])).some(x => x[1] === '昇進') && g.lacks(['chen'])[3301][1] === 'スキル');
+  g.depot.ranks.chen = [2, 60, 0]; g.depot.skills.chen = [7, 0, 0, 3]; const l = g.lacks(['chen']); assert.ok(Object.values(l).every(x => x[1] !== '昇進')); assert.equal(l[3401][1], 'モジュール'); assert.equal(l[3303][1], 'スキル');
 });
 
 test('制限の報酬: 5分の1ごと、10分の1ごとに1つ。二重に渡さず、後ろほど珍しい', () => {
@@ -82,7 +117,9 @@ test('作戦: 弱点・形態・勝ち・初回の報酬・制限時間', () => 
     assert.equal(a.got.filter(([id]) => g.ITEMS[id]).length, (r.either ? 1 : r.drop.length) + 1, r.id);
     g.start(r.id, team, 0); while (g.hurt(r.hp) !== 'win'); assert.ok(!g.win(team, 80000).first); assert.deepEqual(g.depot.clears[r.id], [2, 80]);
   }
-  fresh({ lmd: 0, hard: 2 }); assert.equal(g.start('1-8', team, 0).max, 12000); assert.equal(g.drops(g.RAIDS['1-8'])[0][1], 4);
+  fresh({ lmd: 0, hard: 2 }); assert.equal(g.start('1-8', team, 0).max, 12000); for (const h of [1.25, 1.5, 2, 3, 4]) assert.ok(g.bounty(h) > h); for (const h of [0.25, 0.5, 0.75]) assert.ok(g.bounty(h) < h); // 上げるほど得、下げるほど損
+  const beat = (hard, roll) => { fresh({ lmd: 0, hard }); g.start('1-8', team, 0); while (g.hurt(1e4) !== 'win'); return g.win(team, 9000, () => roll); };
+  assert.deepEqual(beat(4, 0).got[0], [30032, 16]); assert.deepEqual([beat(0.25, 0.5).got.some(x => x[0] === 30032), g.depot.clears['1-8'], g.has(g.LMD)], [false, undefined, 94]); assert.ok(beat(0.5, 0.6).got[0][1] === 1 && !beat(0.5, 0.6).first);
   const r = g.RAIDS['1-8'], low = g.limit(r, ['saria']); g.gain('saria', 1e9); assert.ok(g.limit(r, ['saria']) > low && low > r.min * 60);
   assert.deepEqual([g.edge(r, false), g.edge(r, true), g.edge(undefined, true)], [1.3, 1, 1]);
   fresh(); assert.equal(g.speed(), 2000); for (let i = 0; i < 600; i++) g.tempo(2, 100); assert.ok(Math.abs(g.speed() - 3000) < 1);

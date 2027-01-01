@@ -71,9 +71,9 @@ export function roll(u, now) {
     if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0, got: 0 };
 }
 
-export function spend(u, pen, units, p, now, w) {
+export function spend(u, pen, units, p, now, w, pay = c => c) { // pay = 本来の量から、いま減らす量を決める
   u.mm += units * MM_PER_UNIT;
-  return drain(u, pen, inkCost(pen, units, p, w) * u.rate, now);
+  return drain(u, pen, pay(inkCost(pen, units, p, w) * u.rate), now);
 }
 
 // 技のもとのダメージ。これにスキルの威力と編成の効果が掛かる（effects.js の act）。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
@@ -175,8 +175,8 @@ export function shape(pts) {
   return flat([...C, C[0]].flatMap(p => [p, p])); // 角は点を重ねる。重ねないと、線をなめらかにするときに丸まる
 }
 
-// ぐちゃぐちゃ書きなら、塗りつぶしたとみなす半径を返す。違えば0
-function scribbleReach(pts) {
+// ぐちゃぐちゃ書きなら、塗りつぶしたとみなす半径を返す。違えば0。least = 往復の回数。書きかけを見るときは少なくする
+function scribbleReach(pts, least = 4) {
   const n = pts.length / 3;
   let len = 0, mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
   for (let i = 0; i < pts.length; i += 3) {
@@ -188,7 +188,7 @@ function scribbleReach(pts) {
     xx += x * x / n; yy += y * y / n; xy += x * y / n;
   }
   // 一番薄い向きの厚み。約2mm未満は、同じ線をなぞって太くする動き
-  if (Math.sqrt(12 * Math.max(0, (xx + yy) / 2 - Math.hypot((xx - yy) / 2, xy))) < 8) return 0;
+  if (Math.sqrt(12 * Math.max(0, (xx + yy) / 2 - Math.hypot((xx - yy) / 2, xy))) < least * 2) return 0;
   for (const a of [0, Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) { // 往復の向きを4方向で探す
     const c = Math.cos(a), s = Math.sin(a), us = [], vs = [];
     for (let i = 0; i < pts.length; i += 3) {
@@ -202,13 +202,14 @@ function scribbleReach(pts) {
       if ((u - edge) * dir > 0) edge = u;
       else if (Math.abs(u - edge) > w * 0.3) { if (dir) turns++; dir = Math.sign(u - edge); edge = u; }
     }
-    if (turns < 4 || turns * w * h / len ** 2 > 0.3) continue; // 往復が少ない、または波線のように隙間が広い。実機で消えにくければ0.3を上げる
+    if (turns < least || turns * w * h / len ** 2 > 0.3) continue; // 往復が少ない、または波線のように隙間が広い。実機で消えにくければ0.3を上げる
     const r = w * h / len + 3, u = u0 + w / 2, v = v0 + h / 2;
     if (hits(pts, u * c - v * s, u * s + v * c, r)) return r; // 真ん中が空なら、塗りではなく丸囲み
   }
   return 0;
 }
 
+export const scribbling = pts => scribbleReach(pts, 1) > 0; // 書いている途中で、ぐちゃぐちゃ消しになりそうか
 // ぐちゃぐちゃ書きで消える線の集まり。4割以上覆われた線だけ消す
 export function scribbled(pts, strokes) {
   const gone = new Set(), r = scribbleReach(pts);

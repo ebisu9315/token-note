@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, renew, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf, onFrame, offFrame } from './core.js';
+import { newUsage, renew, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, scribbling, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf, onFrame, offFrame } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -59,6 +59,11 @@ const word = [0, 1, 2, 3].flatMap(i => [
 ]);
 const erased = (f, strokes = word) => scribbled(path(f), strokes).size;
 
+test('ぐちゃぐちゃ消しは、3往復目までに気づく。1本の線では気づかない', () => {
+  const zig = (rows, gap) => Array.from({ length: rows * 10 }, (_, i) => { const r = Math.floor(i / 10), k = i % 10 * 9; return [r % 2 ? 90 - k : k, r * gap + k * gap / 90, 0]; }).flat();
+  for (const gap of [4, 6, 9]) assert.ok(scribbling(zig(2, gap)), `間隔 ${gap}`);
+  assert.equal(scribbling(zig(1, 4)), false);
+});
 test('ぐちゃぐちゃ書きは下の文字を消す', () => {
   assert.equal(erased(t => [95 + 110 * zig(t * 6), 98 + 28 * t]), 8, '横に往復');
   assert.equal(erased(t => [95 + 110 * t, 98 + 28 * zig(t * 12)]), 8, '縦に往復しながら横へ');

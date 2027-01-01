@@ -2,21 +2,22 @@
 // 数値は本家の表（stats.js）をそのまま使い、このアプリの仕組みに置き換える:
 //   攻撃力 → 技の威力 / HP → コンボの猶予 / 防御力 → ボスの制限時間 / 術耐性 → 予備時間の回復量
 import { OPERATORS, level } from './ops.js';
-import { STATS, ITEMS, RECIPES, EXP, FEE } from './stats.js';
+import { STATS, ITEMS as BASIC, RECIPES as WORKS, EXP, FEE } from './stats.js';
+import { GEAR, PARTS, MIX } from './gear.js';
 
-export { ITEMS, RECIPES };
+export const ITEMS = { ...BASIC, ...PARTS }, RECIPES = { ...WORKS, ...MIX };
 export const CAPS = { 3: [40, 55], 4: [45, 60, 70], 5: [50, 70, 80], 6: [50, 80, 90] }; // レア度ごとの LV の上限 [未昇進, 昇進1, 昇進2]
 const GOLD = { 3: [10000], 4: [15000, 60000], 5: [20000, 120000], 6: [30000, 180000] }; // 昇進の龍門幣
-const SHARE = 4; // 昇進の素材は、本家の個数をこれで割る（切り上げ）。勉強の合間に集まる量にする
+const SHARE = 4; // 昇進・スキル・モジュールの素材は、本家の個数をこれで割る（切り上げ）。勉強の合間に集まる量にする
 export const CARDS = { 2004: ['上級作戦記録', 5, 2000], 2003: ['中級作戦記録', 4, 1000], 2002: ['初級作戦記録', 3, 400], 2001: ['入門作戦記録', 2, 200] }; // 番号: [名前, レア度, 経験値]
 export const LMD = 4001;
 export const info = id => (+id === LMD ? ['龍門幣', 4] : CARDS[id] ?? ITEMS[id]);
 const SOC = ['先鋒', '前衛', '重装', '狙撃', '術師', '医療', '補助', '特殊']; // SoC の番号は 3211 から職業順
-const isSoc = id => id < 10000 && id > 3000;
+const isSoc = id => id > 3200 && id < 3300;
 const RES_K = 0.002, HP_K = 1 / 400, DEF_K = 0.00005; // 術耐性1 = 回復+0.2%、HP400 = 猶予1秒、防御100 = 制限時間+0.5%
 
 // ---------- 持ち物と育ち具合 ----------
-const fresh = () => ({ lmd: 20000, items: { 2004: 5 }, ranks: {}, op: null, clears: {}, hard: 1, again: false, pace: [0, 0] }); // pace = いつもの速さを測る [分, トークン]
+const fresh = () => ({ lmd: 20000, items: { 2004: 5 }, ranks: {}, skills: {}, mods: {}, op: null, clears: {}, hard: 1, again: false, pace: [0, 0] }); // pace = いつもの速さを測る [分, トークン]
 export const depot = fresh();
 // 保存データやバックアップを、必ず正しい形にして返す。times = 前の版の出番の回数（LV の引き継ぎに使う）
 export function tidyDepot(raw, times = {}) {
@@ -27,6 +28,11 @@ export function tidyDepot(raw, times = {}) {
     else if (!raw && times[op] > 0) d.ranks[op] = [0, Math.min(caps[0], level(times[op])), 0];
   }
   if (!raw) return d;
+  for (const op in OPERATORS) { // スキルは [LV1〜7, スキルごとの特化0〜3]、モジュールは [付けているもの（0 = なし）, 1つずつの段階0〜3]
+    const s = raw.skills?.[op], m = raw.mods?.[op], { skills, mods } = GEAR[op], fit = (v, max) => Math.min(max, int(Number(v)));
+    if (Array.isArray(s)) d.skills[op] = [Math.max(1, fit(s[0], 7)), ...skills.map((x, i) => fit(s[i + 1], x.cost.length))];
+    if (Array.isArray(m) && mods.length) { const lv = mods.map((_, i) => fit(m[i + 1], 3)), on = fit(m[0], mods.length); d.mods[op] = [lv[on - 1] ? on : 0, ...lv]; }
+  }
   d.lmd = int(raw.lmd); d.items = {};
   for (const [id, n] of Object.entries(raw.items ?? {})) if (info(id) && int(n)) d.items[id] = int(n);
   for (const [id, c] of Object.entries(raw.clears ?? {})) if (RAIDS[id] && int(c?.[0])) d.clears[id] = [int(c[0]), int(c[1])];
@@ -53,14 +59,14 @@ export const topRank = op => CAPS[OPERATORS[op].star].length - 1;
 export const full = op => rank(op).lv >= cap(op);                     // いまの昇進での上限
 export const perfect = op => rank(op).e === topRank(op) && full(op);  // 昇進も LV も最大。特別な印になる
 // そのときのステータス。本家と同じく、昇進の始まりは前の段階の上限と同じ
-export function stat(op, { e, lv } = rank(op)) {
+export function stat(op, { e, lv } = rank(op), m = e > 1 ? module(op) : null) {
   const s = STATS[op], k = (lv - 1) / (cap(op, e) - 1);
-  return Object.fromEntries(['hp', 'atk', 'def', 'res'].map(n => [n, Math.round(s[n][e] + (s[n][e + 1] - s[n][e]) * k)]));
+  return Object.fromEntries(['hp', 'atk', 'def', 'res'].map((n, i) => [n, Math.round(s[n][e] + (s[n][e + 1] - s[n][e]) * k) + (m?.add[i] ?? 0)]));
 }
 // このアプリでの強さ。LV1 を基準にした伸び
-export function might(op, r = rank(op)) {
-  const a = stat(op, r), b = stat(op, { e: 0, lv: 1 });
-  return { pow: a.atk / b.atk, grace: (a.hp - b.hp) * HP_K, hold: a.def * DEF_K, heal: a.res * RES_K, talent: 1 + r.e / 4, sp: r.e > 1 ? 0.8 : 1 };
+export function might(op, r = rank(op), m = r.e > 1 ? module(op) : null) {
+  const a = stat(op, r, m), b = stat(op, { e: 0, lv: 1 }), t = k => (m?.trait[0] === k ? m.trait[1] : 0);
+  return { pow: a.atk / b.atk * (1 + t('pow')), grace: (a.hp - b.hp) * HP_K + t('grace'), hold: a.def * DEF_K + t('hold'), heal: a.res * RES_K + t('heal'), talent: 1 + r.e / 4 + (m ? (m.lv - 1) * 0.15 : 0), sp: (r.e > 1 ? 0.8 : 1) * (1 - t('sp')), dp: t('dp'), quick: t('quick') + (m?.add[4] ?? 0) / 100 };
 }
 export const force = (team, key) => team.reduce((n, op) => n + might(op)[key], 0);
 
@@ -95,20 +101,75 @@ const costAt = (op, e) => [[LMD, GOLD[OPERATORS[op].star][e]], ...STATS[op].cost
 export const nextCost = op => (rank(op).e < topRank(op) ? costAt(op, rank(op).e) : null);
 export const canPromote = op => full(op) && rank(op).e < topRank(op) && enough(nextCost(op));
 export function promote(op) { if (!canPromote(op)) return false; pay(nextCost(op)); depot.ranks[op] = [rank(op).e + 1, 1, 0]; return true; }
+
+// ---------- スキルの強化と特化 ----------
+const bill = list => list.map(([id, n]) => [id, +id === LMD ? n : Math.ceil(n / SHARE)]);
+const drill = op => depot.skills[op] ?? [1, ...GEAR[op].skills.map(() => 0)];
+export const skillLv = op => drill(op)[0];                 // 全部のスキルに共通の LV（1〜7）
+export const mastery = (op, i) => drill(op)[i];            // スキル i の特化（0〜3）
+export const skillStep = (op, i) => skillLv(op) + mastery(op, i); // 1〜10
+// 次の強化に要るもの。i = 0 なら共通の LV、1〜3 ならそのスキルの特化。これ以上なければ null
+export const skillCost = (op, i) => { const c = i ? GEAR[op].skills[i - 1].cost[mastery(op, i)] : GEAR[op].all[skillLv(op) - 1]; return c ? bill(c) : null; };
+// まだできないわけ。できるなら ''。本家と同じく、LV5から昇進1、特化は昇進2で LV7 から
+export const skillGate = (op, i) => (i ? (rank(op).e < 2 ? '昇進2 で特化できます' : skillLv(op) < 7 ? 'スキルLV7 で特化できます' : '') : skillLv(op) > 3 && !rank(op).e ? '昇進1 で、LV5から上に強化できます' : '');
+export const canTrain = (op, i) => !!skillCost(op, i) && !skillGate(op, i) && enough(skillCost(op, i));
+export function train(op, i) { if (!canTrain(op, i)) return false; pay(skillCost(op, i)); const s = [...drill(op)]; s[i]++; depot.skills[op] = s; return true; }
+
+// ---------- モジュール ----------
+// 特性は、本家の条件と効果をこのアプリの仕組みに置き換える。[何を, 段階1の大きさ]。段階2で1.5倍、段階3で2倍
+//   攻撃力・追加ダメージ・防御無視 = pow / 攻撃速度・再配置 = quick / SP = sp / コスト = dp / 回避・防御・復活 = grace / 足止め・ブロック数 = hold / 治療 = heal
+const TRAITS = {
+  'AFT-X': ['quick', 0.08], 'AGE-Y': ['quick', 0.12], 'AMB-X': ['hold', 0.03], 'AMB-Y': ['grace', 8], 'ART-X': ['pow', 0.1], 'ART-Y': ['pow', 0.08], 'BAR-X': ['pow', 0.08], 'BEA-X': ['hold', 0.03], 'BEA-Y': ['grace', 8], 'BLA-X': ['pow', 0.1], 'BLA-Δ': ['pow', 0.08], 'BOM-X': ['pow', 0.1],
+  'CCR-X': ['pow', 0.1], 'CCR-Y': ['sp', 0.1], 'CCR-Δ': ['pow', 0.08], 'CEN-X': ['pow', 0.1], 'CHG-X': ['dp', 1.5], 'CHG-Y': ['pow', 0.1], 'DEC-X': ['sp', 0.12], 'DEC-Y': ['hold', 0.03], 'DRE-X': ['pow', 0.12], 'DRE-Y': ['grace', 10], 'EXE-X': ['dp', 1.5], 'EXE-Y': ['pow', 0.1],
+  'FGT-X': ['grace', 8], 'FGT-Y': ['quick', 0.1], 'FUN-X': ['pow', 0.1], 'GEE-X': ['sp', 0.12], 'GUA-X': ['heal', 0.12], 'GUA-Y': ['grace', 8], 'HOK-X': ['pow', 0.12], 'HOK-Y': ['hold', 0.03], 'INC-X': ['heal', 0.1], 'LIB-X': ['pow', 0.12], 'LOR-X': ['pow', 0.1], 'LOR-Δ': ['pow', 0.1],
+  'MAR-X': ['pow', 0.1], 'MAR-Y': ['quick', 0.08], 'MER-X': ['dp', 1.5], 'MER-Y': ['pow', 0.12], 'MSC-X': ['sp', 0.1], 'MSC-Y': ['quick', 0.12], 'MSC-Δ': ['pow', 0.08], 'PHY-X': ['heal', 0.12], 'PHY-Y': ['heal', 0.1], 'PRO-X': ['grace', 8], 'PRO-Y': ['hold', 0.03], 'REA-X': ['grace', 8],
+  'RIN-X': ['heal', 0.1], 'RIN-Y': ['heal', 0.12], 'RIT-X': ['pow', 0.12], 'RPR-X': ['pow', 0.12], 'SBL-X': ['grace', 8], 'SBL-Y': ['grace', 10], 'SIE-X': ['pow', 0.12], 'SOL-X': ['pow', 0.08], 'SOL-Y': ['dp', 1.5], 'SPC-X': ['pow', 0.08], 'SPC-Y': ['dp', 1.5], 'SUM-Y': ['pow', 0.1],
+  'SWO-X': ['pow', 0.1], 'SWO-Y': ['pow', 0.08], 'TAC-X': ['grace', 8], 'TAC-Y': ['pow', 0.12], 'UNY-X': ['grace', 8], 'UNY-Y': ['pow', 0.08], 'WAH-X': ['grace', 8], 'WAH-Y': ['heal', 0.12],
+};
+const fine = v => Math.round(v * 1000) / 1000, pct = v => `${Math.round(v * 100)}%`;
+const SAY = { pow: v => `自分の技の威力+${pct(v)}`, quick: v => `自分の出番が${pct(v)}早い`, sp: v => `自分のスキルが${pct(v)}早くたまる`, dp: v => `自分の出番ごとに大技ゲージ+${v}%`, grace: v => `コンボの猶予+${v}秒`, hold: v => `ボスの制限時間+${fine(v * 100)}%`, heal: v => `予備時間の回復+${pct(v)}` };
+export const MOD_LV = 60; // 昇進2でこの LV になると開く
+const shelf = op => depot.mods[op] ?? [0, ...GEAR[op].mods.map(() => 0)];
+export const modsOf = op => GEAR[op].mods;
+export const modOpen = op => modsOf(op).length > 0 && rank(op).e > 1 && rank(op).lv >= MOD_LV;
+export const modStage = (op, i) => shelf(op)[i];           // i 番目（1から）のモジュールの段階（0 = まだない）
+// 段階 lv のモジュールの中身。i と lv を省くと、いま付けているもの。なければ null
+export function module(op, i = shelf(op)[0], lv = i && modStage(op, i)) {
+  if (!i || !lv) return null;
+  const m = modsOf(op)[i - 1], [key, v] = TRAITS[m.type], trait = [key, fine(v * (1 + lv) / 2)];
+  return { i, lv, type: m.type, name: m.name, add: m.add[lv - 1], trait, say: SAY[key](trait[1]) };
+}
+export const modCost = (op, i) => { const c = modsOf(op)[i - 1].cost[modStage(op, i)]; return c ? bill(c) : null; };
+export const canBuild = (op, i) => modOpen(op) && !!modCost(op, i) && enough(modCost(op, i));
+export function build(op, i) { if (!canBuild(op, i)) return false; pay(modCost(op, i)); const s = [...shelf(op)]; if (!s[i]++) s[0] = i; depot.mods[op] = s; return true; } // 新しく作ったら、そのまま付ける
+export function equip(op, i) { if (i && !modStage(op, i)) return; const s = [...shelf(op)]; s[0] = i; depot.mods[op] = s; }
+
 export const canCraft = id => !!RECIPES[id] && enough([[LMD, RECIPES[id][0]], ...RECIPES[id][1]]);
 export function craft(id) { if (!canCraft(id)) return false; pay([[LMD, RECIPES[id][0]], ...RECIPES[id][1]]); give([[id, 1]]); return true; }
-// この人たちが最後まで昇進するのに、まだ足りない数。番号 → 個数
-export function wants(team) {
-  const n = {};
-  for (const op of team) for (let e = rank(op).e; e < topRank(op); e++) for (const [id, k] of costAt(op, e)) if (+id !== LMD) n[id] = (n[id] ?? 0) + k;
-  for (const id in n) { n[id] -= has(id); if (n[id] <= 0) delete n[id]; }
-  return n;
+// この人たちの育成に、まだ足りない数。番号 → [個数, 何に]。昇進 → スキル → モジュールの順に、持っている分を充てる
+// 先の長いものまで数えると全部が足りないことになるので、スキルは今の昇進で上げられる所まで、特化はいちばん進めている1つ、モジュールは1つだけ
+export function lacks(team) {
+  const need = { 昇進: [], スキル: [], モジュール: [] }, out = {}, left = {};
+  for (const op of team) {
+    const { e } = rank(op), { all, skills, mods } = GEAR[op];
+    for (let k = e; k < topRank(op); k++) need.昇進.push(...costAt(op, k));
+    for (let k = skillLv(op) - 1; k < (e ? 6 : 3); k++) need.スキル.push(...bill(all[k]));
+    if (e > 1) { const i = skills.reduce((a, _, k) => (mastery(op, k + 1) % 3 >= mastery(op, a) % 3 && mastery(op, k + 1) < 3 ? k + 1 : a), skills.length); for (let k = mastery(op, i); k < 3; k++) need.スキル.push(...bill(skills[i - 1].cost[k])); }
+    if (modOpen(op)) { const i = shelf(op)[0] || 1; for (let k = modStage(op, i); k < 3; k++) need.モジュール.push(...bill(mods[i - 1].cost[k])); }
+  }
+  for (const [why, list] of Object.entries(need)) {
+    const sum = {};
+    for (const [id, n] of list) if (+id !== LMD) sum[id] = (sum[id] ?? 0) + n;
+    for (const id in sum) { left[id] = (left[id] ?? has(id)) - sum[id]; if (left[id] < 0 && !out[id]) out[id] = [-left[id], why]; }
+  }
+  return out;
 }
+export const wants = team => Object.fromEntries(Object.entries(lacks(team)).map(([id, [n]]) => [id, n]));
 
 // ---------- 使った分のごほうび ----------
 // 5時間制限は1時間分（5分の1）ごと、週制限は10分の1ごとに1つ。後ろほど珍しい。s = 初級SoC、S = 上級SoC、数字 = レア度
 export const LADDER = { five: [2, 3, 's', 4, 5], week: [3, 's', 3, 4, 's', 4, 'S', 4, 5, 5] };
-const pool = tier => Object.keys(ITEMS).filter(id => (tier === 's' || tier === 'S' ? isSoc(id) && id % 10 === (tier === 's' ? 1 : 3) : !isSoc(id) && ITEMS[id][1] === tier));
+const pool = tier => Object.keys(ITEMS).filter(id => (tier === 's' || tier === 'S' ? isSoc(id) && id % 10 === (tier === 's' ? 1 : 3) : id > 10000 && ITEMS[id][1] === tier));
 export const RANKS = { 2: '初級素材', 3: '中級素材', 4: '上級素材', 5: '最上級素材', s: '初級SoC', S: '上級SoC' };
 const pick = (list, rand) => list[Math.floor(rand() * list.length)];
 // 編成の人に足りないものを優先して選ぶ
@@ -132,6 +193,7 @@ const list = [
     ['R8-3', '燃え易き「麦藁」', '闘士タルラ', 15000, '物理', [[30013, 1], [30012, 2]]], ['7-16', '無比', '遊撃隊盾兵', 15000, '術', [[30083, 1], [30012, 1]]], ['6-10', 'ベルを外して', 'アイスピッカー', 16000, '術', [[30043, 1], [30042, 1]]],
     ['4-4', '恐れるなかれ', 'クラウンスレイヤー', 20000, '物理', [[30073, 2]]], ['4-10', '風前の灯火', 'フロストノヴァ', 25000, '物理', [[30063, 2]]], ['3-8', 'たそがれ', 'スカルシュレッダー', 30000, '物理', [[30033, 2], [30032, 1]]],
     ['13-17', '打ち明け話', '指揮官ウルスラ', 30000, '術', [[30023, 2], [30022, 1]]], ['11-14', '相まみえる時', '枯朽サルカズ吸収者', 30000, '物理', [[31023, 2]]], ['16-13', '決して忘れない', 'フォートブレイカーⅡ', 35000, '術', [[31013, 2]]],
+    ['15-9', '減圧症', '侵入式コールコマンド', 10000, '術', [[31093, 1], [30022, 1]]], ['13-15', '束の間の集い', 'サルカズ骨骸拷問者', 20000, '術', [[31083, 1], [30032, 1]]], ['17-17', '疑うことなく', '踊る「ルサルカ」', 37500, '物理', [[31073, 2]]],
     ['12-13', '逆光の影', '「グレーシルクハット」', 36000, '術', [[31063, 2]]], ['11-8', '停滞', 'ナハツェーラーの使徒', 40000, '術', [[31043, 2]]],
   ]],
   // SoC は職業の組ごと。[職業, 職業] のどちらかが落ちる。HPは、本家の敵では少なすぎるのでそろえた
@@ -139,6 +201,8 @@ const list = [
     ['PR-A-1', '守備', '凶悪流れ者', 12000, '物理', ['s', 3, 6]], ['PR-B-1', '干渉', '機動盾兵', 12000, '術', ['s', 4, 5]], ['PR-C-1', '急行', '凶暴猟犬', 12000, '物理', ['s', 1, 7]], ['PR-D-1', '突破', '潜入者', 12000, '術', ['s', 2, 8]],
     ['PR-A-2', '防衛', 'サルカズ大剣隊長', 30000, '物理', ['S', 3, 6]], ['PR-B-2', '打撃', '飛龍', 30000, '術', ['S', 4, 5]], ['PR-C-2', '突撃', 'クラウンスレイヤー', 30000, '物理', ['S', 1, 7]], ['PR-D-2', '猛攻', '凶悪伐採者', 30000, '物理', ['S', 2, 8]],
   ]],
+  // スキルの本。本家では敵の群れなので、HPは SoC の作戦にそろえた
+  ['book', [['CA-2', '探査基地一掃', '怪鳥', 12000, '術', [[3301, 3]]], ['CA-3', '巡回経路一掃', '暴徒', 20000, '術', [[3302, 3], [3301, 2]]], ['CA-5', '戦略要路一掃', '飛龍', 30000, '術', [[3303, 3], [3302, 2]]]]],
   ['boss', [
     ['6-16', '黒うさぎ、白うさぎ', 'フロストノヴァ・冬痕', 30000, '物理', [[30054, 1], [30063, 1]]], ['5-10', '長夜の黎明', 'ファウスト', 37000, '', [[30064, 1], [30063, 1]]], ['10-17', 'そびえたつ城壁', 'マンフレッド', 40000, '術', [[31054, 1], [31053, 1]]],
     ['7-18', '愛国者の死', 'パトリオット', 45000, '', [[30044, 1], [30043, 1]]], ['R8-11', '国土覆う「黒雪」', '「皇帝の利刃」', 50000, '術', [[31034, 1], [31033, 1]]], ['9-19', '長き夜を照らす戦火', 'マンドラゴラ', 50000, '術', [[30104, 1], [30103, 1]]],
@@ -151,15 +215,18 @@ const list = [
   ]],
 ];
 const PAR = 2000; // 5時間で60万の速さ（1分あたり）。この速さで削りきれる時間の1.5倍+3分を、制限時間にする（5分きざみ）
-export const KINDS = { mid: '中ボス', soc: 'SoC', boss: '章ボス', last: '決戦' };
-export const RAIDS = Object.fromEntries(list.flatMap(([kind, l]) => l.map(([id, name, boss, hp, weak, drop, phases = 1]) => [id, { id, kind, min: Math.max(10, Math.round((hp * phases / PAR * 1.5 + 3) / 5) * 5), name, boss, hp: hp * phases, weak, phases, drop: drop[0] === 's' || drop[0] === 'S' ? drop.slice(1).map(j => [3200 + j * 10 + (drop[0] === 's' ? 1 : 3), drop[0] === 's' ? 2 : 1]) : drop, either: typeof drop[0] === 'string' }])));
+const EXTRA = { boss: [[3401, 1], [3402, 5]], last: [[3401, 1], [3403, 3]] }; // モジュールの材料。本家では作戦から落ちないので、章ボスと決戦に足した
+export const KINDS = { mid: '中ボス', soc: 'SoC', book: 'アーツ学', boss: '章ボス', last: '決戦' };
+export const RAIDS = Object.fromEntries(list.flatMap(([kind, l]) => l.map(([id, name, boss, hp, weak, drop, phases = 1]) => [id, { id, kind, min: Math.max(10, Math.round((hp * phases / PAR * 1.5 + 3) / 5) * 5), name, boss, hp: hp * phases, weak, phases, drop: drop[0] === 's' || drop[0] === 'S' ? drop.slice(1).map(j => [3200 + j * 10 + (drop[0] === 's' ? 1 : 3), drop[0] === 's' ? 2 : 1]) : [...drop, ...(EXTRA[kind] ?? [])], either: typeof drop[0] === 'string' }])));
 export const jobsOf = id => SOC[Math.floor((id - 3200) / 10) - 1]; // SoC の職業
 const WEAK = 1.3;
 export const edge = (raid, arts) => (raid?.weak === (arts ? '術' : '物理') ? WEAK : 1); // 弱点を突いたときの倍率
 export const limit = (raid, team) => raid.min * 60 * (1 + force(team, 'hold')); // 制限時間（秒）。防御力で伸びる
 export const speed = () => (depot.pace[0] > 5 ? depot.pace[1] / depot.pace[0] : PAR); // いつもの速さ（1分あたり）。まだ測れていなければ、5時間で60万の速さ
 export function tempo(sec, tokens) { const k = 0.5 ** (sec / 60 / 120); depot.pace = [depot.pace[0] * k + sec / 60, depot.pace[1] * k + tokens]; } // 2時間前の書き方は半分の重さで数える
-export const drops = raid => raid.drop.map(([id, n]) => [id, n * Math.max(1, Math.floor(depot.hard))]); // 体力を2倍にしたら、素材も2倍
+// ボスの体力の倍率 h で、もらえるものが何倍になるか。上げるほど、かかる時間より多くもらえ、下げると時間より減る
+export const bounty = (h = depot.hard) => (h < 1 ? h * h : h ** 1.5);
+export const drops = raid => raid.drop.map(([id, n]) => [id, n * bounty()]); // もらえる見込みの個数。端数は、その割合で1つ増える
 
 export function start(id, team, now) { const max = Math.round(RAIDS[id].hp * depot.hard); return depot.op = { id, hp: max, max, start: now, end: now + limit(RAIDS[id], team) * 1000 }; }
 // ボスに当たった。'phase' = 次の形態へ、'win' = 倒した
@@ -169,12 +236,12 @@ export function hurt(n) {
   return o.hp <= 0 ? 'win' : at(o.hp) < was ? 'phase' : '';
 }
 export function win(team, now, rand = Math.random) { // 素材を渡す
-  const { id, max, start } = depot.op, r = RAIDS[id], sec = Math.round((now - start) / 1000), [n, best] = depot.clears[id] ?? [0, 0], first = !n, one = r.either && useful(r.drop.map(x => x[0]), team, rand);
-  const main = drops(r).filter(d => !one || d[0] === one);
-  const more = first ? [[useful(pool({ mid: 3, soc: 3, boss: 4, last: 5 }[r.kind]), team, rand), 1]] : [];
-  depot.clears[id] = [n + 1, best ? Math.min(best, sec) : sec];
+  const { id, max, start } = depot.op, r = RAIDS[id], h = max / r.hp, gift = bounty(h), easy = h < 0.999, sec = Math.round((now - start) / 1000), [n, best] = depot.clears[id] ?? [0, 0], first = !n && !easy, one = r.either && useful(r.drop.map(x => x[0]), team, rand);
+  const main = r.drop.filter(d => !one || d[0] === one).map(([id, n]) => [id, Math.floor(n * gift + rand())]).filter(d => d[1]);
+  const more = first ? [[useful(pool({ mid: 3, soc: 3, book: 3, boss: 4, last: 5 }[r.kind]), team, rand), 1]] : [];
+  if (!easy) depot.clears[id] = [n + 1, best ? Math.min(best, sec) : sec]; // 体力を下げたときは、撃破の記録にも初回の報酬にも数えない
   depot.op = null;
-  return { raid: r, sec, first, got: give([...main, ...more, ...records(max * 0.4), [LMD, Math.round(max / 4)]]) };
+  return { raid: r, sec, first, got: give([...main, ...more, ...records(r.hp * gift * 0.4), [LMD, Math.round(r.hp * gift / 4)]]) };
 }
 // その素材を落とす作戦
 export const sources = id => Object.values(RAIDS).filter(r => r.drop.some(d => d[0] === +id));

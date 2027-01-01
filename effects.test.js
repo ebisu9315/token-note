@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
-import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset } from './effects.js';
+import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset, effect, boost } from './effects.js';
 import { depot, CAPS, unlocked } from './growth.js';
+import { GEAR } from './gear.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
 const elite = e => { depot.ranks = Object.fromEntries(Object.keys(OPERATORS).map(op => [op, [Math.min(e, CAPS[OPERATORS[op].star].length - 1), 1, 0]])); }; // 全員を昇進させる
@@ -91,6 +92,22 @@ test('素質がだれに効くか。得意技を選ぶと目安が変わる', ()
   assert.equal(reach('shu', ['shu', 'ling']), 'あと2人で効く'); assert.equal(reach('exusiai', ['exusiai']), '効く相手がいない'); assert.equal(reach('kroos', ['kroos']), '');
   elite(2); const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time); elite(0);
   assert.deepEqual(f(3), f(0)); // まだ使えないスキルを選んであっても、おまかせと同じ
+});
+
+test('スキルを強化すると、威力も効果も弱くならず、たまるのも遅くならない。説明も合う', () => {
+  elite(2);
+  for (const op in OPERATORS) for (let i = 1; i <= EFFECTS[op].length; i++) {
+    let was = { k: 0, e: {}, n: 99 };
+    for (let s = 1; s <= GEAR[op].skills[i - 1].up.length; s++) {
+      depot.skills[op] = [Math.min(7, s), ...EFFECTS[op].map(() => Math.max(0, s - 7))];
+      const k = boost(op, i), e = effect(op, i), n = every(op, i, 0);
+      assert.ok(k >= was.k && k <= 2 && n <= was.n && n >= 1, `${op}${i} ${k} ${n}`); assert.ok(!/undefined|NaN/.test(describe(e)));
+      for (const key of ['atk', 'vul', 'echo', 'heal', 'def']) if (e[key]?.[0] > 0 && was.e[key]) assert.ok(e[key][0] >= was.e[key][0], `${op}${i} ${key}`);
+      was = { k, e, n };
+    }
+    assert.ok(was.k > 1.1, `${op}${i} ${was.k}`); assert.ok(all(act(fresh(), op, i, 100, [op])) > 110 * (EFFECTS[op][i - 1].pow ?? 1) * 0.99, op);
+  }
+  depot.skills = {}; elite(0);
 });
 
 test('スキル2は昇進1、スキル3は昇進2で解放。解放したら、すぐに出る', () => {
