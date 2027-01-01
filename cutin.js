@@ -10,6 +10,23 @@ const DARK = '#0a0c12', GOLD = ['#7a5212', '#e0a526', '#fff0b8'];
 const STYLE = { 先鋒: 'blade', 前衛: 'blade', 特殊: 'claw', 重装: 'wall', 狙撃: 'shot', 術師: 'rune', 補助: 'rune', 医療: 'slat' };
 export const END = 0.5; // at のあと、砕けた帯が消えるまで
 const TILT = -0.085;
+const tall = H => clamp(H * 0.31, 168, 300), THICK = 0.64; // ふだんの帯の高さと、重ねた帯も入れた、中心から端まで（高さの何倍か）
+
+// 帯を出す所。書いた所には絶対に重ねない。そのうえで、技の名前が紙の上に収まり、数字・書いた字になるべく重ならず、なるべく大きく出せる所を選ぶ。{ cy, h } を返す
+// pen, num = 避ける所 [x, y, 幅, 高さ]、room = 紙の見えている [上端, 下端]（道具バーは帯より手前にある）、ink(x, y, 幅, 高さ) = そこに字がある割合（0〜1）
+export function berth(W, H, flow, { pen, num, room, ink }) {
+  const slope = Math.tan(TILT) * flow, N = 6, full = tall(H);
+  let best = null, least = Infinity;
+  for (const k of [1, 0.9, 0.8, 0.7, 0.6, 0.5]) for (let h = full * k, e = h * THICK + 8, cy = room[0]; cy < room[1]; cy += 8) {
+    const mid = x => cy + (x - W / 2) * slope, hit = b => (b ? max(...[b[0], b[0] + b[2]].map(x => min(b[1] + b[3], mid(x) + e) - max(b[1], mid(x) - e)), 0) / b[3] : 0);
+    const ends = [mid(W * 0.08), mid(W * 0.92)], out = max(0, room[0] + h / 2 - min(...ends), max(...ends) + h / 2 - room[1]) / h;
+    let used = 0;
+    for (let i = 0; i < N; i++) used += ink(i * W / N, mid((i + 0.5) * W / N) - e, W / N, e * 2) / N;
+    const near = pen ? 60 / (60 + Math.abs(cy - pen[1] - pen[3] / 2)) : Math.abs(cy / H - 0.5), cost = hit(pen) * 100 + hit(num) * 1.5 + used * 4 + (1 - k) * 1.2 + out * 20 + near * 0.3;
+    if (cost < least) { least = cost; best = { cy, h }; }
+  }
+  return best;
+}
 
 // 帯（中心が原点、幅 2L、高さ h）を切る線。[通る点x, y, 角度]
 function lines(style, L, h, R) {
@@ -50,7 +67,7 @@ function sign(c, style, r, t, k, color, light) {
   else { spindle(c, 0, 0, -0.72, r * 1.35 * k, 5, color); spindle(c, 0, 0, 0.9, r * 1.15 * k, 3, light); arc(r * 0.84, spin, spin + TAU * 0.6 * k, 3); }
 }
 
-// f = { title, en, tag, talk, icon, pal: [暗, 主, 明], job, hero（技の絵）, flow（1 = 右へ）, low, at, rank（0〜2）, top（最大まで育っている） }
+// f = { title, en, tag, talk, icon, pal: [暗, 主, 明], job, hero（技の絵）, flow（1 = 右へ）, cy, h（berth が決めた所。なければ画面の中ほど）, pen: [x, y]（書いた所）, at, rank（0〜2）, top（最大まで育っている） }
 function band(c, W, H, f, t) { // 帯の中身。原点は帯の中心、傾きは付いた状態で呼ぶ
   const { L, h, u, flow } = f, pal = f.top ? [f.pal[0], f.pal[1], GOLD[2]] : f.pal, R = rng(7), [dark, main, light] = pal, trim = f.top ? GOLD[1] : main;
   const open = back((t - 0.05) / 0.17) * (1 - 0.1 * clamp((t - f.at + 0.07) / 0.07)), hh = h * open, slide = (from, k) => -flow * (L * 2.2) * (1 - hard(k)) + from;
@@ -130,7 +147,7 @@ function band(c, W, H, f, t) { // 帯の中身。原点は帯の中心、傾き�
 
 // 大きさと場所を決める。W, H = 画面
 export function layout(c, W, H, f) {
-  const slim = W < 620, u = clamp(min(W, H) / 834, 0.6, 1.25), h = clamp(H * 0.31, 168, 300), L = W * 0.56;
+  const slim = W < 620, h = f.h ?? tall(H), u = clamp(min(W, H) / 834, 0.6, 1.25) * h / tall(H), L = W * 0.56;
   const mark = slim ? f.flow * L * 0.62 : -W / 2 + h * 0.56, text = f.flow > 0 || slim ? (slim ? -W / 2 + 22 : mark + h * 0.62) : -W / 2 + 40, room = slim ? W - 44 : min(W * 0.56, W - h * 1.18 - 48); // 紋章と反対の端までに収める
   c.font = `italic 900 100px ${JP}`;
   const size = min(h * 0.47, 100 * room / (c.measureText(f.title).width * 1.02));
@@ -140,8 +157,18 @@ export function layout(c, W, H, f) {
   const bigSize = Math.max(h * 0.5, min(h * 1.22, 100 * L * 1.8 / c.measureText(f.sub).width));
   c.font = `600 100px ${JP}`;
   const talkSize = min(20 * u, 100 * room / (c.measureText(f.talk || 'あ').width || 1));
-  const cy = f.low ? H - h * 0.72 - 42 : clamp(H * 0.5, 120 + h * 0.8, H - h);
+  const cy = f.cy ?? clamp(H * 0.5, 120 + h * 0.8, H - h);
   return Object.assign(f, { W, H, u, h, L, cy, style: STYLE[f.job] ?? 'blade', size, subW, bigSize, talkSize, text, mark });
+}
+// 画面全体にかける色。書いた所のまわりには、かけない
+function veil(c, { W, H, pen }, rgb, a) {
+  c.save();
+  if (pen) {
+    const g = c.createRadialGradient(0, 0, 90, 0, 0, 330);
+    g.addColorStop(0, `rgba(${rgb},0)`); g.addColorStop(1, `rgba(${rgb},${a})`);
+    c.fillStyle = g; c.translate(...pen); c.scale(2.4, 1); c.fillRect(-W, -H, W * 2, H * 2);
+  } else { c.fillStyle = `rgba(${rgb},${a})`; c.fillRect(0, 0, W, H); }
+  c.restore();
 }
 // 1コマ。t = 始まってからの秒
 export function draw(c, f, t) {
@@ -149,7 +176,7 @@ export function draw(c, f, t) {
   c.clearRect(0, 0, W, H);
   const into = draw => { c.save(); c.translate(W / 2, cy); c.rotate(tilt); draw(); c.restore(); };
   const dim = t < at ? 0.3 * clamp(t / 0.1) : 0.3 * (1 - clamp((t - at - 0.06) / 0.3));
-  if (dim) { c.fillStyle = `rgba(8,10,16,${dim})`; c.fillRect(0, 0, W, H); }
+  if (dim) veil(c, f, '8,10,16', dim);
   if (t < at) {
     into(() => {
       const jolt = t > 0.15 && t < 0.5 ? sin(t * 190) * 5 * u * (1 - (t - 0.15) / 0.35) : 0;
@@ -162,9 +189,9 @@ export function draw(c, f, t) {
       const s = f.snap = document.createElement('canvas'), m = c.getTransform(), g = s.getContext('2d');
       f.px = m.a; s.width = Math.ceil(L * 2 * m.a); s.height = Math.ceil(h * 2 * m.a); g.setTransform(m.a, 0, 0, m.a, s.width / 2, s.height / 2);
       band(g, W, H, f, at - 0.0701);
-      const R = rng(3); let all = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * L * 1.2, y * h * 0.66]); all = [all];
+      const R = rng(3), off = f.pen ? Math.sign(cy - f.pen[1]) : 0; let all = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [x * L * 1.2, y * h * 0.66]); all = [all];
       for (const l of lines(f.style, L, h * 1.2, R)) all = all.flatMap(p => split(p, flow > 0 ? l : [-l[0], l[1], -l[2]]));
-      f.shards = all.map(P => { const g = P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]), o = Math.atan2(g[1] * 2.2, g[0] - flow * L * 0.1); return { P, g, vx: cos(o) * (0.5 + R() * 0.6) + flow * 0.35, vy: sin(o) * (0.5 + R() * 0.7), spin: (R() - 0.5) * 1.5, wait: R() * 0.03 }; });
+      f.shards = all.map(P => { const g = P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]), o = Math.atan2(g[1] * 2.2, g[0] - flow * L * 0.1); return { P, g, vx: cos(o) * (0.5 + R() * 0.6) + flow * 0.35, vy: off ? off * (0.15 + Math.abs(sin(o)) * (0.4 + R() * 0.6)) : sin(o) * (0.5 + R() * 0.7), spin: (R() - 0.5) * 1.5, wait: R() * 0.03 }; });
     }
     const s = t - at;
     into(() => { for (const { P, g, vx, vy, spin, wait } of f.shards) {
@@ -179,7 +206,7 @@ export function draw(c, f, t) {
   if (t > at - 0.075 && t < at + 0.16) into(() => lines(f.style, L, h * 1.2, rng(3)).forEach(([x, y, a], i) => { const p = clamp((t - at + 0.075 - i * 0.01) / 0.05), w = (1 - clamp((t - at) / 0.16)) * 7 * u; if (p) { const l = (f.style === 'wall' || f.style === 'claw' || f.style === 'rune' ? h * 1.5 : L * 1.25) * hard(p), A = flow > 0 ? a : -a; spindle(c, x * flow, y, A, l, w * 2.6, `${f.pal[1]}a0`); spindle(c, x * flow, y, A, l, w, '#fff'); } }));
   // 当たりの一瞬
   const s = t - at;
-  if (s >= 0 && s < 0.13) { c.fillStyle = s < 0.034 ? 'rgba(8,10,16,.72)' : `rgba(255,255,255,${0.5 * (1 - (s - 0.034) / 0.096)})`; c.fillRect(0, 0, W, H); }
+  if (s >= 0 && s < 0.13) veil(c, f, ...(s < 0.034 ? ['8,10,16', 0.72] : ['255,255,255', 0.5 * (1 - (s - 0.034) / 0.096)]));
 }
 
 let frame = 0;

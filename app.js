@@ -8,6 +8,7 @@ import { scroller } from './scroll.js';
 import { dock, SIDES } from './dock.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
+import { berth } from './cutin.js';
 import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
 import * as grow from './growth.js';
 import { openSquad } from './squad.js';
@@ -486,7 +487,7 @@ addEventListener('keydown', e => {
 
 // ---------- 書く ----------
 // 書いている間は、線の手前に何も出さない。文字の表示はためておき、ペンが止まったら出す
-let waiting = [], idleTimer, lastY = 0;
+let waiting = [], idleTimer;
 const whenIdle = fn => waiting.push(fn);
 function penRest() {
   clearTimeout(idleTimer);
@@ -499,12 +500,14 @@ function tell() { // たまった知らせを1つずつ出す。知らせは、�
 }
 const soon = fn => { if (!page) return fn(); whenIdle(fn); if (!cur) penRest(); };
 let ready = false; // 大きな演出がたまっている
-const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, bandLow());
-// 大技の帯は、上（380〜540あたり）か下の端に出る。書いた所の反対側に。ただし、ダメージの出る数字は隠さない
-function bandLow() {
-  if (!spot || !run.start) return lastY < innerHeight * 0.55;
-  const y = rect.top + spot[1] + combo.height() * 0.65; // 数字の真ん中
-  return y < innerHeight - 250 && (lastY < innerHeight * 0.55 || y > 300);
+const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, bandSpot());
+// カットインを出す所。最後に書いた行（ペンの左500px、右150px。左へ書くときは逆）に重ねない
+function bandSpot() {
+  const nib = fx.nib(), { left, top } = rect, [w, h] = [innerWidth, innerHeight], room = [top, top + H], ink = (x, y, w, h) => fx.cover(x - left, y - top, w, h);
+  if (!nib || nib.y < 0 || nib.y > H) return berth(w, h, 1, { room, ink }); // 送って、見えない所にある
+  const x0 = Math.max(0, nib.x + left - (nib.flow > 0 ? 500 : 150)), x1 = Math.min(w, nib.x + left + (nib.flow > 0 ? 150 : 500)), wide = Math.max(combo.width(), 180) + 30;
+  const num = spot && run.start ? [spot[0] + left - wide, spot[1] + top + combo.above(), wide, combo.height() - combo.above()] : null;
+  return { pen: [nib.x + left, nib.y + top], ...berth(w, h, nib.flow, { pen: [x0, nib.y + top - 80, x1 - x0, 140], num, room, ink }) };
 }
 
 let cur = null;        // 書いている途中の線（kind: 'ink'）、または消しゴム（'erase'）、投げ縄（'loop' 'drag'）の動き
@@ -753,7 +756,6 @@ stage.addEventListener('pointerdown', e => {
   clearTimeout(idleTimer);
   fx.clear();
   $('loot').hidden = true; // 書く間は、紙の手前に何も出さない
-  lastY = e.clientY;
   if (e.pointerType !== 'touch') {
     if (reading) { finish(); touches.clear(); } // 見るだけのときは、ペンでも動かす
     else {
@@ -1287,7 +1289,7 @@ function over(won, quit) { // 倒した（won = 結果）、時間切れ、ま�
   saveUsage();
   if (!won) return soon(() => { toast(quit ? '撤退しました' : `時間切れです。${$('raidName').textContent} は去りました。素材はもらえません`); return 2500; });
   const { raid: r, sec, first, got } = won, time = `${Math.floor(sec / 60)}分${sec % 60}秒`;
-  soon(() => (fx.announce({ title: '作戦完了', sub: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandLow()) ? 2100 : 1));
+  soon(() => (fx.announce({ title: '作戦完了', sub: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandSpot()) ? 2100 : 1));
   soon(() => loot(first ? `${r.id} 初回の報酬つき` : `${r.id} の報酬`, got));
 }
 // 体力バーが消えるとき。倒した = 光って砕け散る。時間切れ = 残った体力が灰になり、右へ流れて消える

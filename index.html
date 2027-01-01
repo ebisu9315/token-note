@@ -144,8 +144,7 @@
 
   #fxLayer { position:fixed; inset:0; z-index:1; overflow:hidden; pointer-events:none; }
   #cutin { position:absolute; inset:0; width:100%; height:100%; } #cut.none { display:none; }
-  #cut { position:absolute; left:0; right:0; top:372px; display:grid; will-change:transform,opacity; }
-  #cut.low { top:auto; bottom:calc(var(--s6) + env(safe-area-inset-bottom)); }
+  #cut { position:absolute; left:0; right:0; display:grid; will-change:transform,opacity; }
   #cut.arcade { justify-items:center; font-family:var(--pop); font-weight:900; paint-order:stroke fill; rotate:-4deg; }
   #cut.arcade #cutTitle { font-size:clamp(48px,9vw,104px); line-height:1.1; color:#ffd02e; -webkit-text-stroke:16px var(--ink); }
   #cut.arcade #cutSub { font-size:clamp(28px,4vw,44px); line-height:1.2; color:#fff; -webkit-text-stroke:10px var(--ink); }

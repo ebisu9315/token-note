@@ -308,16 +308,16 @@ export function hud(run, ready, five, total, status) {
 }
 
 // ---------- ペンが止まったときの大きな演出 ----------
-// 当たるまでの時間（ミリ秒）を返す。出せなかったら false。low = 直前に書いた場所が画面の上のほうなら、下に出す
-function show(f, at, low) { $('cut').className = 'none'; $('fxLayer').hidden = false; cutin.run($('cutin'), { ...f, at: at / 1000, low, flow }, clear); }
+// 当たるまでの時間（ミリ秒）を返す。出せなかったら false。place = 帯を出す所（cutin.js の berth）
+function show(f, at, place) { $('cut').className = 'none'; $('fxLayer').hidden = false; cutin.run($('cutin'), { ...f, ...place, at: at / 1000, flow }, clear); }
 // 作戦の結果も、同じカットインで見せる。出せなければ false
-export function announce(f, low) {
+export function announce(f, place) {
   clear();
   if (theme !== 'ops' || calm.matches) return false;
-  show({ job: '重装', rank: 0, ...f }, 1500, low);
+  show({ job: '重装', rank: 0, ...f }, 1500, place);
   return true;
 }
-export function play(kind, info, low) {
+export function play(kind, info, place) {
   clear();
   if (theme === 'off' || (theme === 'ops' && !members().length)) return false;
   const over = kind === 'limit', ms = over ? 2600 : 2000, box = $('cut'), at = over ? 1700 : 850;
@@ -329,7 +329,7 @@ export function play(kind, info, low) {
     live = [];
     pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 };
     appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が砕ける瞬間に、技が当たる
-    if (!calm.matches) { show({ title: over ? '理性 枯渇' : o.skills[k.skill][0], tag: over ? `${info.name}制限 到達` : `SKILL ${k.skill}`, talk: `「${over ? o.limit : o.skills[k.skill][1]}」`, sub: o.name, icon: o.icon, pal: o.pal, job: o.job, hero: portrait(k), rank: rank(op).e, top: perfect(op) }, at, low); return at; }
+    if (!calm.matches) { show({ title: over ? '理性 枯渇' : o.skills[k.skill][0], tag: over ? `${info.name}制限 到達` : `SKILL ${k.skill}`, talk: `「${over ? o.limit : o.skills[k.skill][1]}」`, sub: o.name, icon: o.icon, pal: o.pal, job: o.job, hero: portrait(k), rank: rank(op).e, top: perfect(op) }, at, place); return at; }
   }
   const [mk, title, sub, talk] = {
     ops: () => ['', over ? '理性 枯渇' : o.skills[k.skill][0], over ? `${info.name}制限 到達` : o.name, `「${over ? o.limit : o.skills[k.skill][1]}」`],
@@ -340,7 +340,8 @@ export function play(kind, info, low) {
   $('cutMark').innerHTML = mk;
   put('cutTitle', title); put('cutSub', sub); put('cutTalk', talk);
   $('fxLayer').hidden = false;
-  box.className = `${theme}${low ? ' low' : ''}`;
+  box.className = theme;
+  box.style.top = `${clamp((place?.cy ?? innerHeight / 2) - box.offsetHeight / 2, 8, innerHeight - box.offsetHeight - 8)}px`;
   const enter = calm.matches ? 'none' : { arcade: 'scale(2.5)', term: 'translateY(12px)', ink: 'none' }[theme];
   const anim = box.animate([{ opacity: 0, transform: enter }, { opacity: 1, transform: 'none', offset: 0.1 }, { opacity: 1, transform: 'none', offset: 0.85 }, { opacity: 0, transform: 'none' }], { duration: ms, easing: 'ease-out' });
   anim.onfinish = clear; showing = [anim];
