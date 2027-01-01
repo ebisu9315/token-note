@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
-import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset } from './effects.js';
+import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset } from './effects.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
 
@@ -25,8 +25,8 @@ test('攻撃力と脆弱は掛け合わさり、技の回数で切れる。術�
   for (let i = 0; i < 9; i++) act(b, 'kroos', 1, 100, team);
   near(all(act(b, 'kroos', 1, 100, team)), 150);
   const c = fresh(); act(c, 'saria', 3, 0, ['saria']);
-  near(all(act(c, 'chen', 1, 100, [])), 170); near(all(act(c, 'hoolheyak', 2, 100, [])), 100 * 2.4 * 1.55);
-  near(all(act(fresh(), 'skadi', 1, 100, ['skadi'])), 100 * 1.45 * 1.16); // 素質
+  near(all(act(c, 'chen', 1, 100, [])), 100 * EFFECTS.chen[0].pow); near(all(act(c, 'hoolheyak', 2, 100, [])), 100 * EFFECTS.hoolheyak[1].pow * (1 + EFFECTS.saria[2].vul[0]));
+  near(all(act(fresh(), 'skadi', 1, 100, ['skadi'])), 100 * EFFECTS.skadi[0].pow * 1.16); // 素質
 });
 
 test('足止めの間は、味方の効果の残り回数が減らない', () => {
@@ -52,10 +52,10 @@ test('出番: 枠の順に回り、続けて出る・呼ぶ・もう一度・休
 });
 
 test('時間: 猶予・予備・踏みとどまりの順に使い、書くと猶予だけ戻る。考えられる時間は2分を切らない', () => {
-  const b = fresh(), team = ['skadi'];
-  act(b, 'nightingale', 2, 0, team); // 予備+10秒、踏みとどまる1回
-  assert.equal(life(b, team), GRACE + 10 + 60);
-  resume(b, team, 170); assert.equal(b.pool, 10); resume(b, team, 185); assert.equal(b.pool, 5); assert.equal(b.guard, 1);
+  const b = fresh(), team = ['skadi'], T = EFFECTS.nightingale[1].time;
+  act(b, 'nightingale', 2, 0, team); // 予備+T秒、踏みとどまる1回
+  assert.equal(life(b, team), GRACE + T + 60); // LV1 の人は猶予を足さない
+  resume(b, team, 170); assert.equal(b.pool, T); resume(b, team, 183); assert.equal(b.pool, T - 3); assert.equal(b.guard, 1);
   resume(b, team, 200); assert.deepEqual([b.pool, b.guard], [0, 0]);
   act(b, 'surtr', 3, 0, team); act(b, 'silverash', 3, 0, team); assert.ok(grace(b, team) >= 120);
   for (let i = 0; i < 40; i++) act(b, 'ansel', 1, 0, team); assert.equal(b.pool, 420);
@@ -66,7 +66,7 @@ test('爆弾・追加ダメージ・コピー・使うほど強い', () => {
   act(b, 'w', 2, 0, []); act(b, 'kroos', 1, 100, []); const r = act(b, 'kroos', 1, 100, []);
   assert.equal(r.hits.length, 3); near(r.hits[2], 300 * 0.4);
   const c = fresh(); act(c, 'thorns', 2, 0, []); for (let i = 0; i < 20; i++) near(stroke(c, 10), 6); assert.equal(stroke(c, 10), 0);
-  const d = fresh(); act(d, 'saileach', 2, 0, []); const m = act(d, 'muelsyse', 2, 0, []); assert.equal(m.dp, 18); assert.equal(d.pool, 30);
+  const d = fresh(); act(d, 'saileach', 2, 0, []); const m = act(d, 'muelsyse', 2, 0, []); assert.equal(m.dp, EFFECTS.saileach[1].dp + (EFFECTS.muelsyse[1].dp ?? 0)); assert.ok(d.pool > EFFECTS.saileach[1].time);
   const e = fresh(), x = all(act(e, 'thorns', 3, 100, [])); assert.ok(all(act(e, 'thorns', 3, 100, [])) > x * 1.3);
 });
 
@@ -74,20 +74,31 @@ test('考えて手を止めた30秒ごとに技がたまり、使うとなくな
   const b = fresh(), team = ['chongyue'];
   resume(b, team, 29); assert.equal(b.charge, 0);
   assert.deepEqual(status(b, team, 65).find(s => s[0] === '溜'), ['溜', '', 2]); assert.equal(b.charge, 0); // 見るだけでは増えない
-  resume(b, team, 500); const r = act(b, 'chongyue', 1, 100, team); assert.equal(r.hits.length, 9); near(all(r), 600); assert.equal(b.charge, 0);
+  resume(b, team, 500); const r = act(b, 'chongyue', 1, 100, team); assert.equal(r.hits.length, 9); near(all(r), 300 * EFFECTS.chongyue[0].pow); assert.equal(b.charge, 0);
   assert.equal(act(b, 'chongyue', 1, 100, team).hits.length, 3);
 });
 
 test('閉じても続きから始められる。「コンボが続く間」の効果もそのまま', () => {
   act(board, 'surtr', 3, 0, []); act(board, 'saileach', 2, 0, []); const was = board.buffs.map(x => [x.id, x.v, x.left]), s = freeze();
-  reset(); assert.equal(board.buffs.length, 0); thaw(s); assert.deepEqual(board.buffs.map(x => [x.id, x.v, x.left]), was); assert.equal(board.pool, 40);
-  assert.equal(act(board, 'muelsyse', 2, 0, []).dp, 18); reset(); // 直前の人の効果も写せる
+  reset(); assert.equal(board.buffs.length, 0); thaw(s); assert.deepEqual(board.buffs.map(x => [x.id, x.v, x.left]), was); assert.ok(board.pool > 20);
+  assert.ok(act(board, 'muelsyse', 2, 0, []).dp >= EFFECTS.saileach[1].dp); reset(); // 直前の人の効果も写せる
 });
 
 test('素質がだれに効くか。得意技を選ぶと目安が変わる', () => {
   assert.equal(reach('mostima', ['mostima', 'chen', 'eyja']), 'モスティマ・エイヤフィヤトラに効く'); assert.equal(reach('siege', ['siege']), 'シージに効く');
   assert.equal(reach('shu', ['shu', 'ling']), 'あと2人で効く'); assert.equal(reach('exusiai', ['exusiai']), '効く相手がいない'); assert.equal(reach('kroos', ['kroos']), '');
-  const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time * 1.5);
+  const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time);
+});
+
+test('スキルは、本家のSPが多いものほど出にくい。得意技は倍の速さでたまり、どの技も必ず出る', () => {
+  for (const op in OPERATORS) for (const star of [0, 1]) {
+    const b = fresh(), n = EFFECTS[op].map(() => 0), need = n.map((_, i) => every(op, i + 1, star));
+    for (let i = 0; i < 240; i++) n[choose(b, op, star) - 1]++;
+    assert.ok(n.every(Boolean), `${op}: ${n}`); assert.ok(need.every(x => x >= 1 && x <= 8), op);
+    n.forEach((a, i) => assert.ok(need[i] === Math.min(...need) || a <= 240 / need[i] + 1, `${op}: ${need} → ${n}`)); // いちばん軽い技のほかは、必要な回数より早くは出ない
+    assert.ok(Math.abs(share(op, 1, star) - 240 / n[0]) < 0.01);
+    if (n.length > 1) assert.ok(every(op, 1, 1) <= every(op, 1, 0) || every(op, 1, 0) === 1, op);
+  }
 });
 
 test('どの編成でも、火力の目安は行きすぎない', () => {

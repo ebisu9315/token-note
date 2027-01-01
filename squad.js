@@ -1,14 +1,15 @@
 // 編成画面。並びと操作は本家の編成画面とオペレーター選択画面に合わせ、絵は自前で描く。
-import { OPERATORS, JOBS, SLOTS, assign, level } from './ops.js';
+import { OPERATORS, JOBS, SLOTS, assign } from './ops.js';
 import { length, peak } from './scenes.js';
 import { damage } from './core.js';
-import { EFFECTS, explain, describeTalent, reach, tags, forecast, isArts } from './effects.js';
+import { EFFECTS, explain, describeTalent, reach, tags, forecast, share, isArts } from './effects.js';
+import { rank, full, perfect, progress, topRank } from './growth.js';
 import * as fx from './fx.js';
 
 const $ = id => document.getElementById(id);
-const IDS = Object.keys(JOBS).flatMap(j => Object.keys(OPERATORS).filter(id => OPERATORS[id].job === j)); // 選ぶ画面は職業の順に並べる
-const FONT = '"Hiragino Sans","Yu Gothic UI",system-ui,sans-serif', EN = '"Avenir Next Condensed",Bahnschrift,system-ui,sans-serif';
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+export const IDS = Object.keys(JOBS).flatMap(j => Object.keys(OPERATORS).filter(id => OPERATORS[id].job === j)); // 選ぶ画面は職業の順に並べる
+export const FONT = '"Hiragino Sans","Yu Gothic UI",system-ui,sans-serif', EN = '"Avenir Next Condensed",Bahnschrift,system-ui,sans-serif';
+export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
 // ---------- カードの絵（186×400を基準に描く） ----------
 const CW = 186, CH = 400;
@@ -24,7 +25,9 @@ function name(c, text, y) { // 右下の名前。長ければ詰める
   do c.font = `600 ${s}px ${FONT}`; while (c.measureText(text).width > 168 && --s > 15);
   c.fillText(text, 178, y, 170);
 }
-function card(op, times, star) {
+// 昇進も LV も最大にした人だけの印
+export const CREST = 'M12 2.500 14.300 9.700 21.500 12 14.300 14.300 12 21.500 9.700 14.300 2.500 12 9.700 9.700zM5.500 5.500 8 8M18.500 5.500 16 8M5.500 18.500 8 16M18.500 18.500 16 16';
+export function card(op, star) {
   const canvas = el('canvas', { width: CW * 2, height: CH * 2 }), c = canvas.getContext('2d');
   c.scale(2, 2);
   if (!op) {
@@ -36,7 +39,7 @@ function card(op, times, star) {
     c.save(); c.translate(8, 318); c.rotate(0.39); c.fillStyle = '#5b5d63'; c.font = `800 24px ${EN}`; c.fillText('TOKEN NOTE', 0, 0); c.restore();
     return canvas;
   }
-  const o = OPERATORS[op], [dark, mid, light] = o.pal, last = o.skills.length - 1, lv = level(times);
+  const o = OPERATORS[op], [dark, mid, light] = o.pal, last = o.skills.length - 1, { e, lv } = rank(op), top = perfect(op);
   const g = c.createLinearGradient(0, 0, 0, 340);
   g.addColorStop(0, '#f7f8fa'); g.addColorStop(0.5, light); g.addColorStop(1, mid);
   c.fillStyle = g; c.fillRect(0, 0, CW, CH);
@@ -52,9 +55,9 @@ function card(op, times, star) {
     for (let s = 0; s < 10; s++) { const q = s % 2 ? 4 : 9, a = -Math.PI / 2 + s * Math.PI / 5; c.lineTo(62 + i * 17 + q * Math.cos(a), 15 + q * Math.sin(a)); }
     c.closePath(); c.fill(); c.stroke();
   }
-  const rank = lv >= 50 ? 2 : lv >= 20 ? 1 : 0; // 昇進の羽
-  for (let i = 0; i < rank; i++) { c.save(); c.shadowColor = '#000'; c.shadowBlur = 6; icon(c, 'M2 6c4 6 7 7 10 7s6-1 10-7M2 11c4 4 7 5 10 5s6-1 10-5', 18, 242 + i * 13, 52, '#fff', 2.4); c.restore(); }
-  const from = (lv - 1) ** 2, prog = lv >= 90 ? 1 : (times - from) / (lv ** 2 - from); // 次のLVまで
+  for (let i = 0; i < e; i++) { // 昇進の羽
+    c.save(); c.shadowColor = '#000'; c.shadowBlur = 6; icon(c, 'M2 6c4 6 7 7 10 7s6-1 10-7M2 11c4 4 7 5 10 5s6-1 10-5', 18, 242 + i * 13, 52, top ? '#ffd76a' : '#fff', 2.4); c.restore(); }
+  const prog = progress(op);
   c.fillStyle = '#0c0d10e6'; c.beginPath(); c.arc(44, 338, 38, 0, 7); c.fill();
   c.lineWidth = 3; c.strokeStyle = '#5b5d63'; c.stroke(); c.strokeStyle = '#ffd60a'; c.beginPath(); c.arc(44, 338, 38, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); c.stroke();
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillText('LV', 44, 318); c.font = `600 34px ${FONT}`; c.fillText(lv, 44, 351);
@@ -63,9 +66,16 @@ function card(op, times, star) {
   c.textAlign = 'center'; // 得意なことの印
   tags(op).forEach((t, i) => { c.fillStyle = '#17181ce6'; c.fillRect(154, 104 + i * 30, 26, 26); c.fillStyle = '#fff'; c.font = `700 19px ${FONT}`; c.fillText(t, 167, 124 + i * 30); });
   name(c, o.name, 390);
+  if (top) { // 金の枠と、金の紋章
+    const gold = c.createLinearGradient(0, 0, CW, CH);
+    ['#fff3bf', '#d9981e', '#fff0b0', '#b87512', '#ffe08a'].forEach((x, i) => gold.addColorStop(i / 4, x));
+    c.strokeStyle = gold; c.lineWidth = 7; c.strokeRect(3.5, 3.5, CW - 7, CH - 7);
+    c.save(); c.shadowColor = '#ffb52e'; c.shadowBlur = 18; c.translate(36, 82); c.rotate(Math.PI / 4); c.fillStyle = '#17181c'; c.fillRect(-19, -19, 38, 38); c.lineWidth = 3.5; c.strokeRect(-19, -19, 38, 38); c.restore();
+    c.save(); c.translate(15, 61); c.scale(42 / 24, 42 / 24); c.fillStyle = gold; c.fill(new Path2D(CREST)); c.restore(); icon(c, CREST, 15, 61, 42, '#fff3bf', 0.8);
+  }
   return canvas;
 }
-const label = op => { const o = OPERATORS[op]; return `${o.name}、${o.job}、レベル${level(fx.squad().times[op])}`; };
+export const label = op => { const o = OPERATORS[op], { e, lv } = rank(op); return `${o.name}、${o.job}、${e ? `昇進${e}、` : ''}レベル${lv}${perfect(op) ? '、最大まで育成済み' : ''}`; };
 
 // ---------- 編成 ----------
 let pick = null; // 選択中 { slot（簡易編成なら null）, chosen: [id], focus }
@@ -87,7 +97,7 @@ function showMain() {
   $('sqMain').hidden = false; $('sqPick').hidden = true;
   say(...Object.entries(outlook(roster(), s.skill)).map(x => x.join(' ')));
   $('slots').replaceChildren(...roster().map((op, i) => {
-    const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.times[op], s.skill[op]));
+    const b = el('button', { className: 'card', onclick: () => showPick(i) }, card(op, s.skill[op]));
     b.setAttribute('aria-label', op ? `${i + 1}番: ${label(op)}` : `${i + 1}番: 空き。オペレーターを選ぶ`);
     return b;
   }));
@@ -106,18 +116,32 @@ function rename() {
 }
 
 // ---------- オペレーター選択 ----------
-let raf = 0, demo = null, demoAt = 0;
+let raf = 0, demo = null, demoAt = 0, turn = 0; // turn = 見本で最後に出した技
 // カードは1枚描くのが重い（54枚まとめてだと画面が固まる）。見える所に来たものだけを、1コマに1枚ずつ描き、出番が変わるまで使い回す
-const cards = new Map();
-let due = [];
-const seen = new IntersectionObserver(list => { for (const { target: b, isIntersecting } of list) if (isIntersecting) { seen.unobserve(b); due.push(b); } }, { root: $('pickScroll'), rootMargin: '200px' });
-function paint() {
-  const b = due.shift();
-  if (!b?.isConnected) return;
-  const id = b.dataset.id, { times, skill } = fx.squad(), key = `${times[id]} ${skill[id]}`;
-  if (cards.get(id)?.key !== key) cards.set(id, { key, art: card(id, times[id], skill[id]) });
-  b.prepend(cards.get(id).art);
+const arts = new Map();
+export function wall(root) { // 人事の一覧でも使う
+  let due = [], busy = 0;
+  const step = () => {
+    const b = due.shift();
+    if (b?.isConnected) {
+      const id = b.dataset.id, star = fx.squad().skill[id], key = [...Object.values(rank(id)), star].join();
+      if (arts.get(id)?.key !== key) arts.set(id, { key, art: card(id, star) });
+      b.prepend(arts.get(id).art);
+    }
+    busy = due.length && requestAnimationFrame(step);
+  };
+  const seen = new IntersectionObserver(list => { for (const { target: b, isIntersecting } of list) if (isIntersecting) { seen.unobserve(b); due.push(b); } busy ||= requestAnimationFrame(step); }, { root, rootMargin: '200px' });
+  return (box, ids, tap) => {
+    seen.disconnect(); due = [];
+    box.replaceChildren(...ids.map(id => {
+      const b = el('button', { className: 'card', onclick: () => tap(id) }, el('i'));
+      b.dataset.id = id;
+      seen.observe(b);
+      return b;
+    }));
+  };
 }
+const picks = wall($('pickScroll'));
 $('pickJobs').append(...['', ...Object.keys(JOBS)].map(job => {
   const b = el('button', { onclick: () => only(job) }, job || '全て');
   b.dataset.job = job;
@@ -134,14 +158,7 @@ function showPick(slot) {
   pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean), skill: { ...fx.squad().skill }, was: outlook(now, fx.squad().skill) };
   pick.focus = pick.chosen[0] ?? IDS.find(id => !now.includes(id)) ?? IDS[0];
   $('sqMain').hidden = true; $('sqPick').hidden = false;
-  $('pickList').replaceChildren(...IDS.map(id => {
-    const b = el('button', { className: 'card', onclick: () => tap(id) }, el('i'));
-    b.dataset.id = id;
-    return b;
-  }));
-  due = [];
-  seen.disconnect();
-  for (const b of $('pickList').children) seen.observe(b);
+  picks($('pickList'), IDS, tap);
   only('');
   sync(true);
   $('pickList').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
@@ -166,12 +183,16 @@ function compare() {
   say(head, ...diff);
   const now = $('pickSkills').querySelector('.reach'), team = next.filter(Boolean);
   if (now) now.textContent = team.includes(pick.focus) ? ` → ${reach(pick.focus, team)}` : '';
-  [...$('pickSkills').querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', !!i && pick.skill[pick.focus] === i));
+  [...$('pickSkills').querySelectorAll('button')].forEach((b, i) => {
+    b.setAttribute('aria-pressed', !!i && pick.skill[pick.focus] === i);
+    if (i) b.querySelector('em').textContent = often(share(pick.focus, i, pick.skill[pick.focus]));
+  });
 }
+export const often = n => (n < 1.4 ? 'ほぼ毎回' : `${Math.round(n)}回に1回`);
 function star(i) { // 得意技にする。もう一度押すと、おまかせに戻る
   const id = pick.focus;
   if (i && OPERATORS[id].skills.length > 2) pick.skill[id] = pick.skill[id] === i ? 0 : i;
-  demo = fx.cast(id, i); demoAt = 0;
+  demo = fx.cast(id, turn = i); demoAt = 0;
   compare();
 }
 function sync(moved) {
@@ -186,22 +207,23 @@ function sync(moved) {
   if (!moved) return compare();
   const o = OPERATORS[pick.focus];
   $('pickName').textContent = o.name;
-  $('pickLv').textContent = level(fx.squad().times[pick.focus]);
+  const { e, lv } = rank(pick.focus);
+  $('pickLv').textContent = lv;
+  $('pickRank').textContent = `${e ? `昇進${e}` : '未昇進'}${perfect(pick.focus) ? '　育成完了' : full(pick.focus) && e < topRank(pick.focus) ? '　昇進できるLVです' : ''}`;
   $('pickInfo').textContent = `${'★'.repeat(o.star)}　${o.job}・${isArts(pick.focus) ? '術' : '物理'}　出番 ${fx.squad().times[pick.focus].toLocaleString('ja-JP')}回`;
   $('pickSkills').replaceChildren(...o.skills.map(([n], i) => {
     const art = el('canvas', { width: 112, height: 112 }), c = art.getContext('2d');
     c.fillStyle = '#17181c'; c.fillRect(0, 0, 112, 112); scene(c, pick.focus, i, 0, 0, 112, 112, i ? 460 : 300);
-    return el('button', { onclick: () => star(i) }, art, el('span', {}, el('b', { textContent: n }), el('small', {}, ...(i ? explain(EFFECTS[pick.focus][i - 1]) : [['', '1画書き終えるごとに出る']]).flatMap(([m, s], j) => [j && !m ? ' / ' : ' ', m ? el('i', { textContent: m }) : '', s]))));
+    return el('button', { onclick: () => star(i) }, art, el('span', {}, el('b', { textContent: n }), ...(i ? [el('em')] : []), el('small', {}, ...(i ? explain(EFFECTS[pick.focus][i - 1]) : [['', '1画書き終えるごとに出る']]).flatMap(([m, s], j) => [j && !m ? ' / ' : ' ', m ? el('i', { textContent: m }) : '', s]))));
   }), ...(describeTalent(pick.focus) ? [el('p', { className: 'talent' }, el('b', { textContent: '素質　' }), describeTalent(pick.focus), el('b', { className: 'reach' }))] : []));
   $('pickStar').hidden = o.skills.length < 3;
-  demo = null;
+  demo = null; turn = 0;
   compare();
 }
 function preview(at) { // 選んでいる人の演出を流し続ける
-  paint();
   const v = $('pickView'), c = v.getContext('2d'), w = v.clientWidth * 2, h = v.clientHeight * 2;
   if (v.width !== w || v.height !== h) { v.width = w; v.height = h; }
-  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { demo = fx.cast(pick.focus, pick.skill[pick.focus] || undefined); demoAt = 0; }
+  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { turn = pick.skill[pick.focus] || turn % (OPERATORS[pick.focus].skills.length - 1) + 1; demo = fx.cast(pick.focus, turn); demoAt = 0; }
   demoAt ||= at;
   const t = (at - demoAt) / 1000, skills = $('pickSkills').children;
   c.clearRect(0, 0, w, h);
@@ -212,6 +234,14 @@ function preview(at) { // 選んでいる人の演出を流し続ける
 }
 
 // ---------- 開く・閉じる ----------
+export const focused = () => ($('squad').open && pick?.focus) || null;
+export function refresh() { // 人事で育てたあと
+  if (!$('squad').open) return;
+  if (!pick) return showMain();
+  picks($('pickList'), IDS, tap);
+  sync(true);
+  only([...$('pickJobs').children].find(b => b.getAttribute('aria-pressed') === 'true').dataset.job);
+}
 export async function openSquad(done) {
   await fx.ready;
   const dialog = $('squad');

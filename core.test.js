@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf } from './core.js';
+import { newUsage, renew, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -238,4 +238,15 @@ test('筆圧の効きと先のとがり', () => {
   assert.equal(sharpen(pts, 'ball', 1, 100), pts);
   assert.equal(sharpen(pts, 'brush'), pts);
   assert.ok(sharpen([1, 1, 0.5, 1, 1, 0.5], 'brush', 1, 100).every(Number.isFinite)); // 長さ0
+});
+
+test('トークン倍率: 書いた分にそのまま掛かる。前の版の上限は、変えていない人だけ60万と300万になる', () => {
+  const a = newUsage(), b = { ...newUsage(), rate: 2 };
+  spend(a, 'ball', 100, 0.5, 1e12); spend(b, 'ball', 100, 0.5, 1e12);
+  assert.equal(b.five.used, a.five.used * 2); assert.equal(b.mm, a.mm);
+  assert.deepEqual(renew({ total: 5, max: { five: 88000, week: 440000 } }), { total: 5, rate: 1, max: { five: 600000, week: 3000000 } });
+  assert.deepEqual(renew({ max: { five: 50000, week: 440000 } }).max, { five: 50000, week: 3000000 });
+  const now = { rate: 1, max: { five: 88000, week: 440000 } }; assert.equal(renew(now), now); // いまの版で選んだ値は変えない
+  const back = u => parseBackup(JSON.stringify({ app: 'token-note', books: [], pages: [], usage: u })).usage;
+  assert.deepEqual([back({ rate: 2, five: { start: 1, used: 2, got: 3 } }).rate, back({ rate: 99 }).rate, back({ five: { start: 1, used: 2, got: 3 } }).five.got, back({ max: { five: 88000 } }).max.five], [2, 1, 3, 600000]);
 });

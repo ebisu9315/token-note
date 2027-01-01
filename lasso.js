@@ -1,4 +1,4 @@
-// 投げ縄。囲んだ線と写真を、動かす・拡大する・コピーする・色を変える・消す
+// 投げ縄。線で囲むか、対角を引いた長方形で選んだ線と写真を、動かす・拡大する・コピーする・色を変える・消す
 import { PAGE_W, PAGE_H, inside, hits } from './core.js';
 import { box, drawStroke, photo } from './ink.js';
 
@@ -48,7 +48,7 @@ export function lasso(a) {
   }
   const moved = (s, dx, dy, k = 1, ox = 0, oy = 0) => ({ ...s, pts: s.pts.map((v, i) => (i % 3 === 0 ? ox + (v - ox) * k + dx : i % 3 === 1 ? oy + (v - oy) * k + dy : v)), ...(s.pen !== 'photo' && k !== 1 && { w: (s.w ?? 1) * k }) });
   const paint = i => change(s => (s.pen === 'photo' ? s : { ...s, color: a.colors(s.pen)[i][1] }));
-  function copy() { clip = [...sel.set]; clear(); a.toast('コピーしました。貼りたい所を投げ縄で押してください'); }
+  function copy() { clip = [...sel.set]; clear(); a.toast('コピーしました。貼りたい所を投げ縄か長方形で押してください'); }
   function remove() {
     const gone = sel.set;
     clear();
@@ -77,9 +77,9 @@ export function lasso(a) {
     const [x0, y0, x1, y1] = sel.b, r = 26 / a.view.s, q = 12 / a.view.s; // q = 細い線でもつかめるゆとり
     return Math.hypot(x - x1, y - y1) < r ? 'size' : x > x0 - q && x < x1 + q && y > y0 - q && y < y1 + q ? 'move' : '';
   };
-  function down(x, y) {
+  function down(x, y, square) { // square = 置いた所を角にして、対角を引く
     const how = grab(x, y);
-    if (!how) { clear(); return { kind: 'loop', x, y, pts: [x, y] }; }
+    if (!how) { clear(); return { kind: 'loop', square, x, y, pts: [x, y] }; }
     $('selMenu').hidden = true;
     a.hide(sel.set); // 元の場所からは消し、手前の層に描いて、層ごと動かす
     a.tail(c => { for (const s of strokes()) if (sel.set.has(s)) s.pen === 'photo' ? photo(c, s, a.pics()) : drawStroke(c, s); });
@@ -87,10 +87,11 @@ export function lasso(a) {
   }
   function move(c, x, y) {
     if (c.kind === 'loop') {
-      c.pts.push(x, y);
+      if (c.square) c.pts = [c.x, c.y, x, c.y, x, y, c.x, y]; else c.pts.push(x, y);
       a.tail(t => {
         t.beginPath();
         for (let i = 0; i < c.pts.length; i += 2) t.lineTo(c.pts[i], c.pts[i + 1]);
+        if (c.square) { t.closePath(); t.fillStyle = '#2f66e014'; t.fill(); }
         t.lineWidth = 2 / a.view.s; t.strokeStyle = '#2f66e0'; t.lineJoin = 'round'; t.setLineDash([7 / a.view.s, 5 / a.view.s]); t.stroke(); t.setLineDash([]);
       });
       return;

@@ -5,6 +5,8 @@
 //   スタン・バインド = stop / 継続ダメージ・反撃・召喚物 = echo / 爆弾・マーク = bomb / 再配置の速さ = again / 使うほど強い = grow / チャージ = charge（考えて手を止めた時間でたまる） / 自身がスタン = rest / 状態異常の解除 = cure
 // 長さは秒でなく「技の回数」で数える。考えている間に効果が減らない。原作の秒数は、およそ5秒で1回に直した。攻撃力の上がる時間が長いスキルは、通常攻撃（1画ごと）が強くなるので echo。SPの少ない「次の通常攻撃時」は、すぐ次へ回るので spd
 import { OPERATORS } from './ops.js';
+import { STATS } from './stats.js';
+import { might, force } from './growth.js';
 
 const ON = Infinity; // 原作の「退場まで効果継続」= コンボが続く間
 const RAPID = { pow: 1.45, spd: [0.25, 3] }, FORCE = { pow: 1.7, echo: [0.3, 20] }, STRIKE = { pow: 2.9, spd: [0.3, 1] }, CHARGE_IN = { pow: 0.6, dp: 6 }, MEND = { pow: 0.3, time: 10, heal: [0.9, 5] }; // 名前が同じスキルは効果も同じ
@@ -95,7 +97,39 @@ export const EFFECTS = {
   lumen: [{ pow: 0.3, time: 15 }, { pow: 0.3, time: 25, cure: 1 }, { pow: 0.4, time: 20, cure: 1, spd: [0.1, 5] }],
   exualter: [{ pow: 2, n: 8 }, { pow: 2, n: 6, guard: 1, spd: [0.3, 4] }, { pow: 2, n: 5, call: 'melee' }],
 };
-// 素質。編成にいる間ずっと効く。原作の素質のうち、ほかの隊員に効くもの。quick = 技の間隔を縮める割合。need = 歳がこの人数以上
+// ---------- 何回の出番に1回出るか ----------
+// 本家のSPを秒に直し（攻撃で回復 = 攻撃の間隔、被弾で回復 = 3秒に1回、常に発動 = 30秒とみなす）、12秒を1回と数える。SPが少なくても、強い技は2〜3回に1回まで
+const NEED = Object.fromEntries(Object.keys(EFFECTS).map(op => [op, EFFECTS[op].map(({ pow = 1 }, i) => {
+  const [sp, how] = STATS[op].sp[i], sec = how === 'p' ? 30 : sp * { t: 1, a: STATS[op].t, d: 3 }[how];
+  return EFFECTS[op].length < 2 ? 1 : Math.max(pow >= 2.4 ? 3 : pow >= 1.9 ? 2 : 1, Math.min(8, Math.ceil(sec / 12)));
+})]));
+// めったに出ない技ほど強くする。3回に1回の技を1倍として、毎回なら約0.7倍、8回に1回なら約1.4倍。上に書いた値は、その3回に1回のもの
+for (const op in EFFECTS) EFFECTS[op] = EFFECTS[op].map((e, i) => {
+  const k = EFFECTS[op].length < 2 ? 1 : (NEED[op][i] / 3) ** 0.35, turns = ([v, n, who]) => [v, n === ON ? n : Math.max(1, Math.round(n * k)), ...(who ? [who] : [])], out = { ...e };
+  if (e.pow > 1) out.pow = Math.round(e.pow * k * 20) / 20;
+  if (e.time > 0) out.time = Math.round(e.time * k);
+  if (e.dp) out.dp = Math.round(e.dp * k);
+  for (const key of ['atk', 'vul', 'spd', 'heal', 'def', 'echo']) if (e[key]) out[key] = turns(e[key]);
+  return out;
+});
+// 得意技は半分の回数でたまる（ほかの技も見せたいので、2回に1回まで）。昇進2で2割早くなる
+export const every = (op, skill, star) => { const n = NEED[op].length; return n < 2 ? 1 : Math.max(star === skill ? 2 : 1, Math.round(NEED[op][skill - 1] * might(op).sp * (star === skill ? 0.5 : 1))); };
+// 実際に出る割合。何回に1回か。軽い技は、ほかの技がたまるまでのつなぎにも使うので、every より多く出る
+export function share(op, skill, star) {
+  const b = { tank: {} };
+  let n = 0;
+  for (let i = 0; i < 240; i++) n += choose(b, op, star) === skill;
+  return 240 / n;
+}
+// 次に出す技の番号。たまった技のうち、得意技、なければいちばん珍しいもの（同じなら、長く出ていないもの）。どれもたまっていなければ、いちばん軽い技でつなぐ（強い技が、約束より多く出ないように）
+export function choose(b, op, star = 0) {
+  const need = EFFECTS[op].map((_, i) => every(op, i + 1, star)), g = b.tank[op] = (b.tank[op] ?? need.map(n => n / 2)).map(v => v + 1);
+  const on = g.map((v, i) => i).filter(i => g[i] >= need[i]), at = on.length ? on.reduce((a, i) => (i + 1 === star || (a + 1 !== star && need[i] + g[i] / 100 > need[a] + g[a] / 100) ? i : a)) : need.reduce((a, n, i) => (n - g[i] / 100 < need[a] - g[a] / 100 ? i : a), 0);
+  g[at] = 0;
+  return at + 1;
+}
+
+// 素質。編成にいる間ずっと効く。昇進すると強くなる（might の talent）。原作の素質のうち、ほかの隊員に効くもの。quick = 技の間隔を縮める割合。need = 歳がこの人数以上
 export const TALENTS = {
   bagpipe: ['軍人の作法', { quick: [0.25, '先鋒'] }], chen: ['発破', { quick: [0.05] }], mostima: ['スキルブースト・術師', { quick: [0.25, '術師'] }], suzuran: ['スキルブースト・補助', { quick: [0.25, '補助'] }], ptilopsis: ['スキルブースト', { quick: [0.12] }],
   angelina: ['アクセルフィールド', { quick: [0.08] }], saileach: ['決意の旗', { quick: [0.15, 'near'] }], ayerscarpe: ['索敵支援', { quick: [0.12, 'near'] }],
@@ -139,13 +173,13 @@ export function explain(e, brief) { // [印, 文] の並び。brief = ほかの�
   return out;
 }
 export function describeTalent(op) {
-  const t = TALENTS[op];
+  const t = TALENTS[op], k = might(op).talent;
   if (!t) return '';
   const [name, e] = t, out = [];
-  if (e.atk) out.push(`${whose(e.atk[1])}攻撃力+${pct(e.atk[0])}`);
-  if (e.vul) out.push(`${e.stunned ? '足止め中の' : ''}敵が受ける${WHO[e.vul[1]] ?? ''}ダメージ+${pct(e.vul[0])}`);
-  if (e.quick) out.push(`${whose(e.quick[1])}出番が${pct(e.quick[0])}早い`);
-  if (e.def) out.push(`コンボの猶予+${e.def}秒`);
+  if (e.atk) out.push(`${whose(e.atk[1])}攻撃力+${pct(e.atk[0] * k)}`);
+  if (e.vul) out.push(`${e.stunned ? '足止め中の' : ''}敵が受ける${WHO[e.vul[1]] ?? ''}ダメージ+${pct(e.vul[0] * k)}`);
+  if (e.quick) out.push(`${whose(e.quick[1])}出番が${pct(e.quick[0] * k)}早い`);
+  if (e.def) out.push(`コンボの猶予+${Math.round(e.def * k)}秒`);
   return `${name}: ${e.need ? `歳が${e.need}人以上なら、` : ''}${out.join('、')}`;
 }
 // 素質が、この編成のだれに効くか。自分も数える
@@ -168,16 +202,17 @@ export function tags(op) {
 }
 
 // ---------- 戦況。コンボが切れるまで続く ----------
-export const GRACE = 180, POOL = 420, GUARD = 60, MOST = 6, THINK = 30; // 猶予・予備時間の上限・踏みとどまる長さ（秒）、倍率の上限、手を止めて1回分たまるまで（秒）
+export const GRACE = 180, POOL = 420, GUARD = 60, MOST = 9, THINK = 30; // 猶予・予備時間の上限・踏みとどまる長さ（秒）、倍率の上限、手を止めて1回分たまるまで（秒）
 const LEAST = 120, HASTE = 0.35, FASTEST = 0.5, CHAIN = 0.4; // HASTE = 攻撃速度の上限、FASTEST = 間隔の下限。これより詰めると技が重なりすぎて字が読みにくい。CHAIN = すぐに続くとき
-export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, charge: 0, pace: 1, prev: null, extra: false });
+export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, charge: 0, pace: 1, prev: null, extra: false, tank: {} }); // tank = 技ごとの、たまり具合
 export const board = fresh();
 export const reset = () => Object.assign(board, fresh());
 
 const talent = (key, op, team, b) => team.reduce((sum, from) => {
   const e = TALENTS[from]?.[1], t = e?.[key];
   if (!t || (e.need && team.filter(x => GROUP.sui.includes(x)).length < e.need) || (e.stunned && !b.stop)) return sum;
-  return key === 'def' ? sum + t : fits(t[1], op, from, team) ? sum + t[0] : sum;
+  const k = might(from).talent;
+  return key === 'def' ? sum + t * k : fits(t[1], op, from, team) ? sum + t[0] * k : sum;
 }, 0);
 const sum = (b, key, op, team) => b.buffs.reduce((n, x) => n + (x.key === key && fits(x.who, op, x.from, team) ? x.v : 0), 0);
 
@@ -208,7 +243,7 @@ export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) 
   const e = EFFECTS[op][skill - 1], key = `${op}${skill}`, used = b.uses[key] ?? 0, more = grand ? 0 : Math.min(e.charge ?? 0, b.charge), n = (e.n ?? 1) * (1 + more);
   b.charge -= more;
   const own = grand ? 1 : (e.pow ?? 1) * (1 + more) * (1 + (e.grow ? e.grow[0] * Math.min(used, e.grow[1]) : 0) + (e.open && b.count < e.open[1] ? e.open[0] : 0) + (e.low && left <= e.low[0] ? e.low[1] : 0)); // 帯の大技はもともと大きいので、威力は掛けない
-  const total = base * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
+  const power = might(op).pow, total = base * power * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
   const hits = Array(n).fill(total / n);
   b.uses[key] = used + 1; b.count++;
   for (const m of b.bombs) { m.sum += total * m.v; m.left--; }
@@ -225,7 +260,7 @@ export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) 
     }
     if (echo) b.echo = [...b.echo.filter(x => x.id !== k), { id: k, v: echo[0], left: echo[1] }];
     if (bomb) b.bombs.push({ left: bomb[0], v: bomb[1], sum: 0 });
-    if (f.time) b.pool = Math.max(0, Math.min(POOL, b.pool + f.time * (f.time > 0 ? 1 + sum(b, 'heal', op, team) : 1)));
+    if (f.time) b.pool = Math.max(0, Math.min(POOL, b.pool + f.time * (f.time > 0 ? (1 + sum(b, 'heal', op, team)) * (1 + force(team, 'heal')) * (1 + power) / 2 : 1)));
     b.guard = Math.min(2, b.guard + (f.guard ?? 0));
     b.stop = Math.min(6, b.stop + (f.stop ?? 0));
     b.sp = Math.min(3, b.sp + (f.sp ?? 0));
@@ -249,7 +284,7 @@ export function stroke(b, wrote) {
 }
 
 // コンボが切れるまでの長さ（秒）。書くと猶予は満タンに戻り、予備は使った分だけ減ったまま
-export const grace = (b, team = []) => Math.max(LEAST, GRACE + b.buffs.reduce((n, x) => n + (x.key === 'def' ? x.v : 0), 0) + talent('def', null, team, b));
+export const grace = (b, team = []) => Math.max(LEAST, GRACE + b.buffs.reduce((n, x) => n + (x.key === 'def' ? x.v : 0), 0) + talent('def', null, team, b) + force(team, 'grace'));
 export const life = (b, team) => grace(b, team) + b.pool + b.guard * GUARD;
 function spare(b, team, away) { // 書かずに away 秒たったときの、予備時間と踏みとどまる回数
   const over = Math.max(0, away - grace(b, team));
@@ -271,7 +306,7 @@ export function status(b, team, away = 0) {
   return [
     ...all('atk', '攻', v => `+${pct(v)}`), ...all('vul', '脆', v => `+${pct(v)}`), ...all('spd', '速', v => `+${pct(Math.min(HASTE, v))}`),
     ...(b.stop ? [['止', '', b.stop]] : []), ...(b.echo.length ? [['追', `+${pct(echo)}`, more || '']] : []), ...(b.bombs.length ? [['爆', '', Math.min(...b.bombs.map(m => m.left))]] : []),
-    ...(charge && team.some(op => EFFECTS[op].some(e => e.charge)) ? [['溜', '', charge]] : []), ...(extra ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
+    ...(charge && team.some(op => EFFECTS[op].some(e => e.charge)) ? [['溜', '', charge]] : []), ...(Math.round(extra) ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
   ];
 }
 
@@ -280,7 +315,7 @@ export function forecast(team, base, fav = {}) {
   const PER = 250, SEC = 2.45, ROUNDS = 24, run = plain => {
     const b = fresh(), r = { sec: 0, dmg: 0, time: 0, dp: 0, def: 0 };
     for (let i = 0; i < ROUNDS * team.length; i++) {
-      const op = take(b, team), pace = plain ? 1 : b.pace, k = i % ROUNDS, count = EFFECTS[op].length, turn = b.uses[op] = (b.uses[op] ?? k) + 1, star = count > 1 && fav[op], skill = !star ? 1 + turn % count : turn % 2 ? star : 1 + (star + (turn >> 1) % (count - 1)) % count;
+      const op = take(b, team), pace = plain ? 1 : b.pace, count = EFFECTS[op].length, skill = choose(b, op, fav[op]);
       const at = b.pool = plain ? 0 : Math.min(b.pool, POOL / 2), e = EFFECTS[op][skill - 1], hit = act(b, op, skill, base(skill === count ? 'wide' : 'small', PER), team);
       r.sec += SEC * pace; r.def += grace(b, team) - GRACE; r.time += b.pool - at; r.dp += hit.dp;
       r.dmg += plain ? base(skill === count ? 'wide' : 'small', PER) : hit.hits.reduce((a, x) => a + x, 0) + [1, 2, 3, 4].reduce((a) => a + stroke(b, PER * pace / 4), 0);

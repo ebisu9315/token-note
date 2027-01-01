@@ -45,11 +45,19 @@ export function sharpen(pts, pen, w = 1, v = 0) {
   return pts.map((p, i) => { const s = at[(i - 2) / 3]; return i % 3 === 2 && t ? tip + (p - tip) * Math.min(1, s / t, (len - s) / t) : p; });
 }
 
+// 前の版の上限。変えずに使っていた人だけ、いまの初期値に替える。rate（トークン倍率）がないのが、前の版のしるし
+const OLD_MAX = { five: 88000, week: 440000 };
+export function renew(u) {
+  if (u.rate) return u;
+  const { max } = newUsage();
+  return { ...u, rate: 1, max: Object.fromEntries(Object.keys(max).map(k => [k, !u.max?.[k] || u.max[k] === OLD_MAX[k] ? max[k] : u.max[k]])) };
+}
 export const newUsage = () => ({
+  rate: 1, // トークン倍率。書いた分・技・ボスへのダメージ・もらえるものが、まとめて速くなる
   total: 0, mm: 0, extra: 0, dp: 0, byPen: {}, days: {}, // dp = 技の効果で大技ゲージに足した分
-  max: { five: 88000, week: 440000 },
-  five: { start: 0, used: 0 },
-  week: { start: 0, used: 0 },
+  max: { five: 600000, week: 3000000 },
+  five: { start: 0, used: 0, got: 0 }, // got = 受け取ったごほうびの数（growth.js の ladder）
+  week: { start: 0, used: 0, got: 0 },
 });
 
 export function dayKey(t) {
@@ -60,12 +68,12 @@ export function dayKey(t) {
 // 期限が過ぎた枠を全回復させる
 export function roll(u, now) {
   for (const k in WINDOWS)
-    if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0 };
+    if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0, got: 0 };
 }
 
 export function spend(u, pen, units, p, now, w) {
   u.mm += units * MM_PER_UNIT;
-  return drain(u, pen, inkCost(pen, units, p, w), now);
+  return drain(u, pen, inkCost(pen, units, p, w) * u.rate, now);
 }
 
 // 技のもとのダメージ。これにスキルの威力と編成の効果が掛かる（effects.js の act）。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
@@ -246,13 +254,14 @@ export function parseBackup(text) {
     const marks = Array.isArray(b.marks) ? b.marks.filter(i => b.pages.includes(i)) : []; // しおり
     return { id: b.id, title: String(b.title), updated: num(b.updated), tokens: num(b.tokens), pages: b.pages, ...(b.pages.includes(b.last) && { last: b.last }), ...(marks.length && { marks }), ...(b.star === true && { star: true }), ...(/^#[0-9a-f]{6}$/i.test(b.color) && { color: b.color }) };
   });
-  const u = d.usage, usage = newUsage();
-  if (u && typeof u === 'object') {
+  const u = d.usage && typeof d.usage === 'object' ? renew(d.usage) : null, usage = newUsage();
+  if (u) {
+    if (u.rate >= 0.25 && u.rate <= 4) usage.rate = u.rate;
     for (const k of ['total', 'mm', 'extra', 'dp']) usage[k] = num(u[k]);
     for (const k of ['byPen', 'days'])
       for (const [n, v] of Object.entries(u[k] || {})) usage[k][n] = num(v);
     for (const k in WINDOWS) {
-      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used) };
+      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used), got: num(u[k]?.got) };
       usage.max[k] = num(u.max?.[k]) || usage.max[k];
     }
   }

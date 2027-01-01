@@ -1,4 +1,4 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, renew, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
@@ -8,8 +8,10 @@ import { scroller } from './scroll.js';
 import { dock, SIDES } from './dock.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
-import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, freeze, thaw } from './effects.js';
+import { EFFECTS, MARKS, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
+import * as grow from './growth.js';
 import { openSquad } from './squad.js';
+import { openRaids, openStaff, wire, tile, emblem, FOE } from './base.js';
 
 const $ = id => document.getElementById(id);
 const fmt = n => Math.round(n).toLocaleString('ja-JP');
@@ -36,8 +38,9 @@ for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => 
 
 // ---------- 保存 ----------
 let usage = newUsage();
-try { usage = { ...usage, ...JSON.parse(localStorage.usage) }; } catch {}
-const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); } catch { toast('使用量を保存できませんでした'); } };
+try { usage = { ...usage, ...renew(JSON.parse(localStorage.usage)) }; } catch {}
+try { grow.load(JSON.parse(localStorage.depot ?? 'null'), fx.squad().times); } catch { grow.load(null, fx.squad().times); }
+const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); localStorage.depot = JSON.stringify(grow.depot); } catch { toast('使用量を保存できませんでした'); } };
 
 let book = null, page = null, dirtyAt = 0, saveTimer;
 const dirty = new Set(); // まだ保存していないページ。続けてめくりながら書くと、2枚以上になる
@@ -323,7 +326,8 @@ const INKS = { 黒: '#15181f', 青: '#1f4fd8', 赤: '#d3302a', 緑: '#13804f', �
 const PALETTE = { marker: { 黄: '#fff27a', 緑: '#b9f3a4', 桃: '#ffbcd8', 水: '#aee6ff' }, tape: { 橙: '#f2a65a', 緑: '#7cc29a', 桃: '#ee92b0', 青: '#86aee8' } };
 const colorsOf = k => Object.entries(PALETTE[k] ?? INKS);
 const SIZES = [['細', 0.6], ['中', 1], ['太', 1.6]], RUB = [['小', 5], ['中', 9], ['大', 20]];
-let mode = 'pen'; // pen = 書く、eraser = 消しゴム、lasso = 投げ縄
+let mode = 'pen'; // pen = 書く、eraser = 消しゴム、lasso = 投げ縄、rect = 長方形の投げ縄
+const roping = () => mode === 'lasso' || mode === 'rect';
 let tools = { pen: 'ball', set: {}, rub: 9, part: false, only: false, auto: false }; // set = 道具ごとの色・太さ・書きごこち
 try { const t = JSON.parse(localStorage.tools); if (PENS[t.pen]) tools = { ...tools, ...t }; } catch {}
 for (const k in tools.set) tools.set[k] = { ...FEEL, ...tools.set[k] }; // 前の版で覚えた道具には、書きごこちの値がない
@@ -349,7 +353,7 @@ const penButtons = Object.entries(PENS).map(([k, p]) => {
   b.className = 'tool pen';
   return [k, b];
 });
-function use(m) { mode = m; if (m !== 'lasso') band.clear(); keep(); syncTools(); }
+function use(m) { mode = m; if (!roping()) band.clear(); keep(); syncTools(); }
 let colorsFor = '', colorButtons = [];
 // すぐ選べる4色。4色の外の色を使っているときは、最後の1つをその色にする
 const quick = () => { const all = colorsOf(tools.pen), four = all.slice(0, 4), { color } = kit(); return four.some(c => c[1] === color) ? four : [...four.slice(0, 3), all.find(c => c[1] === color) ?? ['選んだ色', color]]; };
@@ -366,9 +370,9 @@ function syncTools() {
   }
   for (const [c, b] of colorButtons) b.setAttribute('aria-pressed', c === color);
   $('eraser').setAttribute('aria-pressed', rub);
-  $('lasso').setAttribute('aria-pressed', mode === 'lasso');
+  for (const id of ['rect', 'lasso']) $(id).setAttribute('aria-pressed', mode === id);
   $('size').replaceChildren(rub ? dot(tools.rub + 6, '#8b95a8') : bar(tools.pen, w, color));
-  $('size').disabled = mode === 'lasso';
+  $('size').disabled = roping();
   tail.classList.toggle('marker', mode === 'pen' && tools.pen === 'marker');
   $('finger').checked = finger;
   $('undo').disabled = !hist.undo.length;
@@ -377,9 +381,9 @@ function syncTools() {
   if (page) $('mark').setAttribute('aria-pressed', !!book.marks?.includes(page.id));
 }
 $('eraser').onclick = () => (mode === 'eraser' ? toolMenu($('eraser')) : use('eraser'));
-$('lasso').onclick = () => {
-  use(mode === 'lasso' ? 'pen' : 'lasso');
-  if (mode === 'lasso' && !localStorage.lassoTip) { localStorage.lassoTip = 1; toast('囲んで選びます。写真は押すだけで選べます'); }
+for (const [id, tip] of [['lasso', '囲んで選びます。写真は押すだけで選べます'], ['rect', '角に置いて、対角へ引いて選びます']]) $(id).onclick = () => {
+  use(mode === id ? 'pen' : id);
+  if (mode === id && !localStorage[`${id}Tip`]) { localStorage[`${id}Tip`] = 1; toast(tip); }
 };
 $('size').onclick = () => toolMenu($('size'));
 $('finger').onchange = e => { finger = e.target.checked; localStorage.finger = finger ? '1' : '0'; };
@@ -480,8 +484,14 @@ let waiting = [], idleTimer, lastY = 0;
 const whenIdle = fn => waiting.push(fn);
 function penRest() {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => { fx.rest(); ready = false; waiting.splice(0).forEach(f => f()); drawHud(); }, 700);
+  idleTimer = setTimeout(() => { fx.rest(); ready = false; tell(); }, 700);
 }
+function tell() { // たまった知らせを1つずつ出す。知らせは、次を出すまでの時間（ミリ秒）を返す
+  const ms = waiting.shift()?.() || 0;
+  drawHud();
+  if (waiting.length) idleTimer = setTimeout(tell, ms);
+}
+const soon = fn => { if (!page) return fn(); whenIdle(fn); if (!cur) penRest(); };
 let ready = false; // 大きな演出がたまっている
 const showFx = (kind, name, k) => fx.play(kind, { name, total: usage.total, reset: k && new Date(usage[k].start + WINDOWS[k]).toLocaleString('ja-JP', k === 'week' ? { month: 'numeric', day: 'numeric', hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' }) }, bandLow());
 // 大技の帯は、上（380〜540あたり）か下の端に出る。書いた所の反対側に。ただし、ダメージの出る数字は隠さない
@@ -536,14 +546,14 @@ const band = lasso({
 
 // 指やペンの先にあるページを、書く相手にする
 function aimAt(e) {
-  if (mode === 'lasso' && band.holds(...toPage(e))) return;
+  if (roping() && band.holds(...toPage(e))) return;
   const i = flow && page ? at() + Math.floor(toPage(e)[1] / STEP) : -1;
   if (i >= 0 && book.pages[i] && book.pages[i] !== page.id && focus(book.pages[i])) render();
 }
 function startStroke(e) {
   aimAt(e);
   const [x, y] = toPage(e), base = { id: e.pointerId, touch: e.pointerType === 'touch', tokens: 0 };
-  if (mode === 'lasso') { stage.setPointerCapture(e.pointerId); cur = { ...base, ...band.down(x, y) }; return; }
+  if (roping()) { stage.setPointerCapture(e.pointerId); cur = { ...base, ...band.down(x, y, mode === 'rect') }; return; }
   if (x < 0 || y < 0 || x > PAGE_W || y > PAGE_H) return;
   stage.setPointerCapture(e.pointerId);
   if (mode === 'eraser') { cur = { ...base, kind: 'erase' }; return erase(e); }
@@ -563,33 +573,37 @@ function charge(units) {
 // 技が当たった。書いた分とは別に、トークンを減らす
 function strike(kind, k) {
   if (!run.start) return;
-  const base = damage(kind, run.wrote / (k ? board.pace : 1)), left = 1 - usage.five.used / usage.max.five; // 早く出た技は、書いた量が少なくても弱くならない
+  const base = damage(kind, run.wrote / usage.rate / (k ? board.pace : 1)) * usage.rate, left = 1 - usage.five.used / usage.max.five; // 早く出た技は、書いた量が少なくても弱くならない
   const { hits, dp } = k ? act(board, k.op, k.skill, base, fx.members(), { left, grand: kind === 'grand' }) : { hits: [base], dp: 0 }, mine = run;
   if (kind !== 'grand') run.wrote = 0;
-  hits.forEach((n, i) => setTimeout(() => { if (run === mine) land(n, kind, i); }, i * 70));
+  hits.forEach((n, i) => setTimeout(() => { if (run === mine) land(n, kind, i, k); }, i * 70));
   if (k) fx.tell(k, describe(EFFECTS[k.op][k.skill - 1], true));
   const was = meter();
-  usage.dp += dp / 100 * fx.CHARGE;
+  usage.dp += dp / 100 * fx.CHARGE * usage.rate;
   gauge(was);
 }
-function land(n, kind, i) { // 連撃の1発ぶん
-  const c = consume(() => drain(usage, 'skill', n, Date.now()));
-  for (const b of bars) b.at = 0; // 次の一撃を待たずに体力へ出す
+function land(n, kind, i, k) { // 連撃の1発ぶん
+  const c = consume(() => drain(usage, 'skill', n, Date.now()), k ? grow.edge(grow.RAIDS[grow.depot.op?.id], isArts(k.op)) : 1);
+  for (const b of [...bars, foe]) b.at = 0; // 次の一撃を待たずに体力へ出す
   saveUsage();
   combo.hit(c, kind, i > 0);
   if (i) return;
-  if (kind === 'grand' && !still.matches) for (const b of bars) b.box.animate({ transform: ['none', 'translateX(-6px)', 'translateX(5px)', 'translateX(-3px)', 'none'] }, 260);
+  if (kind === 'grand' && !still.matches) for (const b of [...bars, foe]) b.box.animate({ transform: ['none', 'translateX(-6px)', 'translateX(5px)', 'translateX(-3px)', 'none'] }, 260);
   if (waiting.length && !cur) setTimeout(() => { if (!cur) penRest(); }, 1500); // 技で上限に届いたら、続けて知らせる
 }
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 fx.hits(strike);
-function consume(use) {
+function consume(use, edge = 1) { // edge = ボスの弱点を突いた倍率
   const before = pct(), was = meter(), c = use();
   burst(c, was);
   const after = pct();
+  grow.earn(c);
+  attack(c * edge);
   for (const [k, name] of [['five', '5時間'], ['week', '週']]) {
-    if (before[k] < 100 && after[k] >= 100) whenIdle(() => showFx('limit', name, k) || toast(`${name}制限に達しました。ここからは追加使用量です`));
-    else if (before[k] < 90 && after[k] >= 90) whenIdle(() => toast(`${name}制限の90%を使いました`));
+    const { got, out } = grow.ladder(k, usage[k].used, usage.max[k], usage[k].got ?? 0, fx.members());
+    if (out.length) { usage[k].got = got; whenIdle(() => loot(`${name}制限 ${Math.round(got / grow.LADDER[k].length * 100)}% の報酬`, out.flat())); }
+    if (before[k] < 100 && after[k] >= 100) waiting.unshift(() => (showFx('limit', name, k) ? 2600 : (toast(`${name}制限に達しました。ここからは追加使用量です`), 1500))); // 報酬より先に
+    else if (before[k] < 90 && after[k] >= 90) whenIdle(() => { toast(`${name}制限の90%を使いました`); return 1500; });
   }
   return c;
 }
@@ -711,6 +725,7 @@ stage.addEventListener('pointerdown', e => {
   if (!page || busy || (e.pointerType === 'mouse' && e.button)) return; // busy = ページ切り替え中
   clearTimeout(idleTimer);
   fx.clear();
+  $('loot').hidden = true; // 書く間は、紙の手前に何も出さない
   lastY = e.clientY;
   if (e.pointerType !== 'touch') {
     if (reading) { finish(); touches.clear(); } // 見るだけのときは、ペンでも動かす
@@ -739,7 +754,7 @@ stage.addEventListener('pointerdown', e => {
   stage.setPointerCapture(e.pointerId);
   if (touches.size === 1 && scroll.grabs(...local(e))) { gesture = null; before.wild = true; return scroll.hold(local(e)[1]); } // 端の印をつまんだ
   if (reading) return startGesture(e);
-  if (touches.size === 1 && (finger || (mode === 'lasso' && band.holds(...toPage(e))))) return startStroke(e); // 選んだものは指でも動かせる
+  if (touches.size === 1 && (finger || (roping() && band.holds(...toPage(e))))) return startStroke(e); // 選んだものは指でも動かせる
   finish(true);
   startGesture(e);
 });
@@ -1144,7 +1159,7 @@ async function listBooks() {
 const base64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 $('export').onclick = () => guard(async () => {
   const books = await tx('readonly', b => b.getAll()), round = v => Math.round(v * 1000) / 1000;
-  const parts = [JSON.stringify({ app: 'token-note', usage, squad: fx.squad(), books }).slice(0, -1)]; // 絵が多くても1本の長い文字列にしないよう、少しずつ足す
+  const parts = [JSON.stringify({ app: 'token-note', usage, squad: fx.squad(), depot: grow.depot, books }).slice(0, -1)]; // 絵が多くても1本の長い文字列にしないよう、少しずつ足す
   for (const [name, at, form] of [['pages', 1, p => ({ ...p, strokes: p.strokes.map(s => ({ ...s, pts: Array.from(s.pts, round) })) })], ['images', 2, i => ({ id: i.id, data: base64(i.buf) })]]) {
     parts.push(`,"${name}":[`);
     for (const [n, id] of (await tx('readonly', (...s) => s[at].getAllKeys())).entries()) parts.push(n ? ',' : '', JSON.stringify(form(await tx('readonly', (...s) => s[at].get(id)))));
@@ -1163,11 +1178,11 @@ $('file').onchange = () => guard(async () => {
   const f = $('file').files[0];
   $('file').value = '';
   if (!f) return;
-  let d, team;
-  try { const t = await f.text(); d = parseBackup(t); team = JSON.parse(t).squad; } catch (e) { console.error(e); return toast('このファイルは復元できません。バックアップのJSONを選んでください'); }
+  let d, team, depot;
+  try { const t = await f.text(); d = parseBackup(t); ({ squad: team, depot } = JSON.parse(t)); } catch (e) { console.error(e); return toast('このファイルは復元できません。バックアップのJSONを選んでください'); }
   if (!confirm(`${d.books.length}冊を復元します。同じノートがこの端末にあれば、バックアップの内容で上書きします。`)) return;
   await tx('readwrite', (b, s, i) => { d.images.forEach(x => i.put(x)); d.pages.forEach(p => s.put(p)); d.books.forEach(x => b.put(x)); });
-  if (d.usage.total > usage.total) { usage = d.usage; saveUsage(); shown = usage.total; if (team) fx.setSquad(team); }
+  if (d.usage.total > usage.total) { usage = d.usage; shown = usage.total; if (team) fx.setSquad(team); grow.load(depot, fx.squad().times); saveUsage(); if (grow.depot.op) enter(); }
   await listBooks();
   paint();
   toast('復元しました');
@@ -1192,11 +1207,11 @@ let shown = usage.total, beatTimer = 0;
 const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), chips());
 const chips = () => status(board, fx.members(), run.start && !cur ? (Date.now() - run.last) / 1000 : 0);
 const wrote = () => usage.total - (usage.byPen.skill || 0); // 大技のゲージは書いた分だけでためる。技のダメージで次の技がたまると、切れ目がなくなる
-const meter = () => wrote() + usage.dp; // ゲージ = 書いた分 + 先鋒などの効果
+const meter = () => (wrote() + usage.dp) / usage.rate; // ゲージ = 書いた分 + 先鋒などの効果
 
 function burst(tokens, was) {
   const now = Date.now();
-  if (run.start) resume(board, fx.members(), (now - run.last) / 1000);
+  if (run.start) { resume(board, fx.members(), (now - run.last) / 1000); grow.tempo((now - run.last) / 1000, tokens); } // 考えている時間も入れて、いつもの速さを測る
   run.last = now;
   run.start ||= now;
   run.tokens += tokens;
@@ -1205,7 +1220,7 @@ function burst(tokens, was) {
 }
 function gauge(was) { // ゲージが満ちたら、次にペンが止まったときに大技を出す
   if (Math.floor(meter() / fx.CHARGE) > Math.floor(was / fx.CHARGE)) {
-    if (!ready) whenIdle(() => { const ms = showFx('skill'), k = fx.casting(); if (ms) setTimeout(strike, ms, 'grand', k); });
+    if (!ready) whenIdle(() => { const ms = showFx('skill'), k = fx.casting(); if (ms) setTimeout(strike, ms, 'grand', k); return ms && 2200; });
     ready = true;
   }
 }
@@ -1218,15 +1233,83 @@ function beat() {
 }
 const text = (el, s) => { if (el.textContent !== s) el.textContent = s; };
 
+// 作戦のボス。上のバーの1本目に、名前・残り時間・体力を出す
+const part = (k, box) => ({ k, box, hp: null, at: 0, timer: 0, lit: -1e9, fade: 1, glow: 0, ...Object.fromEntries(['Note', 'Hp', 'Life', 'Lost', 'Edge'].map(n => [n, box.querySelector(`.boss${n}`)])) });
+const foe = Object.assign(part('raid', $('raid')), { end: '', gone: 0 }); // end = 'win' か 'lose'、gone = その時刻
+function enter() { // ボスが現れる
+  const o = grow.depot.op, r = grow.RAIDS[o.id];
+  Object.assign(foe, { id: o.id, end: '', gone: 0, hp: null, form: 0 });
+  foe.box.className = ''; foe.box.hidden = false; $('bar').classList.add('fight');
+  $('raidMark').innerHTML = emblem(r); text($('raidName'), r.boss);
+  text($('raidWeak'), r.weak ? `弱点 ${r.weak}` : '');
+  foe.Life.style.transform = foe.Lost.style.transform = foe.Edge.style.transform = 'translateX(-100%)';
+  if (!still.matches) foe.box.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
+}
+function attack(n) {
+  const o = grow.depot.op;
+  if (!o || Date.now() >= o.end) return;
+  const end = grow.hurt(n);
+  if (end === 'phase') whenIdle(() => { toast(`${grow.RAIDS[o.id].boss} 第二形態`); return 1200; });
+  if (end === 'win') over(grow.win(fx.members(), Date.now()));
+}
+function over(won, quit) { // 倒した（won = 結果）、時間切れ、または撤退（quit）
+  Object.assign(foe, { end: won ? 'win' : 'lose', gone: Date.now() });
+  foe.box.classList.add(foe.end);
+  text(foe.Note, won ? '撃破' : quit ? '撤退' : '時間切れ'); text(foe.Hp, won ? '作戦完了' : '作戦失敗');
+  scatter(!!won);
+  saveUsage();
+  if (!won) return soon(() => { toast(quit ? '撤退しました' : `時間切れです。${$('raidName').textContent} は去りました。素材はもらえません`); return 2500; });
+  const { raid: r, sec, first, got } = won, time = `${Math.floor(sec / 60)}分${sec % 60}秒`;
+  soon(() => (fx.announce({ title: '作戦完了', en: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandLow()) ? 2100 : 1));
+  soon(() => loot(first ? `${r.id} 初回の報酬つき` : `${r.id} の報酬`, got));
+}
+// 体力バーが消えるとき。倒した = 光って砕け散る。時間切れ = 残った体力が灰になり、右へ流れて消える
+function scatter(won) {
+  if (still.matches) return;
+  const track = foe.box.querySelector('.bossTrack'), w = track.offsetWidth, n = 26, part = won ? 1 : foe.hp ?? 1;
+  foe.Life.style.transform = foe.Lost.style.transform = 'translateX(-100%)';
+  for (let i = 0; i < n * part; i++) {
+    const s = document.createElement('i'), k = (i + 0.5) / n, r = Math.random;
+    s.className = 'shard'; s.style.left = `${i / n * 100}%`; s.style.width = `${100 / n + 0.2}%`;
+    foe.box.querySelector('.bossWreck').append(s);
+    s.animate(won
+      ? [{ background: '#fff', transform: 'none', opacity: 1 }, { background: '#fff', transform: 'scaleY(2.2)', opacity: 1, offset: 0.14 }, { background: '#ffb52e', transform: `translate(${(k - 0.5) * w * 0.5 + (r() - 0.5) * 80}px,${(r() - 0.4) * 44}px) rotate(${(r() - 0.5) * 500}deg) scale(.3)`, opacity: 0 }]
+      : [{ background: '#c4001c', transform: 'none', opacity: 1 }, { background: '#8d8f96', transform: 'none', opacity: 1, offset: 0.35 }, { background: '#8d8f96', transform: `translate(${60 + r() * 120}px,${-4 - r() * 14}px) scale(.2,.6)`, opacity: 0 }],
+    { duration: won ? 900 : 1300, delay: won ? Math.abs(k - 0.5) * 160 : i * 22, easing: 'cubic-bezier(.3,.1,.6,1)', fill: 'both' }).onfinish = () => s.remove();
+  }
+}
+function fight(now) {
+  const o = grow.depot.op;
+  if (o && now >= o.end) { grow.depot.op = null; over(null, !o.end); }
+  if (!grow.depot.op) { // 片づける。紙の位置が動くので、書いている間は待つ
+    if (!foe.gone || now - foe.gone < 1900) return;
+    if (foe.end === 'win' && grow.depot.again) { grow.start(foe.id, fx.members(), now); enter(); saveUsage(); }
+    else if (!cur && now - run.last > 900) { foe.gone = 0; foe.box.hidden = true; $('bar').classList.remove('fight'); }
+    return;
+  }
+  const { phases } = grow.RAIDS[o.id], step = o.max / phases, form = Math.ceil(o.hp / step), next = (o.hp - step * (form - 1)) / step, sec = Math.ceil((o.end - now) / 1000);
+  text(foe.Note, `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`);
+  foe.box.classList.toggle('hurry', sec <= 60);
+  if (cur && next < foe.hp && form === foe.form && now - foe.at < 400) return;
+  foe.form = form;
+  foe.box.classList.toggle('rage', form < phases); // 次の形態は、バーの色が変わる
+  text(foe.Hp, `${phases > 1 ? `${'◆'.repeat(form)}${'◇'.repeat(phases - form)} ` : ''}${fmt(o.hp)}`);
+  sink(foe, next, now);
+}
+
 // 週と5時間の制限をボスの体力として見せる。赤は一撃ごと（1画、長い線は0.4秒ごと）に減らす。白い残りは、0.5秒当たらなくなったら縮める
-const bars = Object.keys(WINDOWS).map(k => ({ k, box: $(k), hp: null, at: 0, timer: 0, lit: -1e9, fade: 1, glow: 0, ...Object.fromEntries(['Note', 'Hp', 'Life', 'Lost', 'Edge'].map(n => [n, $(k).querySelector(`.boss${n}`)])) }));
+const bars = Object.keys(WINDOWS).map(k => part(k, $(k)));
 function boss(b, now) {
-  const { used } = usage[b.k], max = usage.max[b.k], next = Math.max(0, 1 - used / max), was = b.hp;
+  const { used } = usage[b.k], max = usage.max[b.k], next = Math.max(0, 1 - used / max);
   text(b.Note, usage[b.k].start ? `${left(usage[b.k].start + WINDOWS[b.k] - now)}後に回復` : '未使用');
   text($(`${b.k}Left`), usage[b.k].start ? left(usage[b.k].start + WINDOWS[b.k] - now) : '未使用');
-  if (cur && next < was && now - b.at < 400) return;
+  if (cur && next < b.hp && now - b.at < 400) return;
   text($(`${b.k}Pct`), next ? `${Math.ceil(next * 100)}%` : `+${fmt(used - max)}`); $(`${b.k}Pct`).classList.toggle('down', !next);
   text(b.Hp, next ? `残り ${fmt(max - used)} / ${fmt(max)}` : `上限に到達 +${fmt(used - max)}`);
+  sink(b, next, now);
+}
+function sink(b, next, now) { // バーを next（0〜1）まで動かす
+  const was = b.hp;
   if (next === was) return;
   b.hp = next; b.at = now;
   const to = `translateX(${(next - 1) * 100}%)`, drain = () => { b.Lost.style.transform = to; };
@@ -1244,7 +1327,7 @@ let glowing = 0;
 function glow(at) {
   glowing = 0;
   let on = !onBeat(at);
-  if (!on) for (const b of bars) {
+  if (!on) for (const b of [...bars, foe]) {
     const left = Math.max(0, Math.min(1, 1 - (at - b.lit) / b.fade));
     if (b.glow !== left) b.Edge.style.opacity = b.glow = left;
     on ||= left > 0;
@@ -1278,6 +1361,7 @@ function paint() {
   text($('totalNum'), fmt(shown));
   drawHud();
   for (const b of bars) boss(b, now);
+  fight(now);
 }
 setInterval(() => { roll(usage, Date.now()); if (!beatTimer) paint(); }, 1000);
 
@@ -1291,7 +1375,8 @@ function fillStats() {
     ['今日', fmt(usage.days[dayKey(Date.now())] || 0)], ['直近7日', fmt(recent)],
     ...(page ? [['このページ', fmt(page.tokens)], ['このノート', fmt(book.tokens)]] : []), null,
     ...Object.entries(PENS).map(([k, p]) => [`${p.name} ×${p.mult}`, fmt(usage.byPen[k] || 0)]),
-    ['技のダメージ', fmt(usage.byPen.skill || 0)],
+    ['技のダメージ', fmt(usage.byPen.skill || 0)], null,
+    ...[['five', '5時間'], ['week', '週']].map(([k, n]) => { const l = grow.LADDER[k], i = usage[k].got ?? 0; return [`次の素材（${n}）`, i < l.length ? `あと ${fmt(Math.max(0, usage.max[k] * (i + 1) / l.length - usage[k].used))} で ${grow.RANKS[l[i]]}` : 'すべて受け取り済み']; }),
     ...(fx.current() === 'ops' && chips().length ? [null, ...chips().map(([k, v, n]) => [`${k}　${MARKS[k]}`, [v, n && `残り${n}${k === '追' ? '画' : '回'}`].filter(Boolean).join('　')])] : []), // 上のバーの印の意味
   ];
   $('stats').querySelector('dl').replaceChildren(...rows.flatMap(r => {
@@ -1302,6 +1387,7 @@ function fillStats() {
   }));
   $('maxFive').value = usage.max.five;
   $('maxWeek').value = usage.max.week;
+  $('rate').value = usage.rate; sayRate();
   $('fxTheme').value = fx.current();
   $('fxSoft').value = soft;
 }
@@ -1312,7 +1398,30 @@ let soft = Math.min(100, Math.max(0, Number(localStorage.vivid ?? 60) || 0)); //
 const setSoft = v => { soft = v; fx.setPower(v); };
 setSoft(soft);
 $('fxSoft').oninput = e => { setSoft(Number(e.target.value)); localStorage.vivid = soft; };
-$('squadBtn').onclick = () => { finish(lassoing()); openSquad(paint); };
+const sayRate = () => { $('rateNow').textContent = `×${usage.rate}`; };
+$('rate').oninput = e => { // ゲージと、いつもの速さの見積もりは、新しい倍率に合わせ直す
+  const v = Number(e.target.value), k = v / usage.rate;
+  usage.rate = v; grow.depot.pace[1] *= k; run.wrote *= k; usage.dp = wrote() * (k - 1) + usage.dp * k;
+  sayRate(); saveUsage();
+};
+const shutUp = () => { saveUsage(); paint(); };
+wire(() => { enter(); shutUp(); }, shutUp);
+for (const [id, open] of [['squadBtn', () => openSquad(shutUp)], ['staffBtn', () => openStaff()], ['opsBtn', () => openRaids()]]) $(id).onclick = () => { finish(lassoing()); open(); };
+fx.whenFull(op => whenIdle(() => { toast(`${grow.named(op)} が LV の上限に届きました。人事から昇進できます`); return 1500; }));
+// もらったものを見せる。触れると消える
+let lootTimer = 0;
+function loot(title, list) {
+  const sum = new Map();
+  for (const [id, n] of list) sum.set(+id, (sum.get(+id) ?? 0) + n);
+  const box = $('loot'), b = document.createElement('b');
+  b.textContent = title;
+  box.replaceChildren(b, ...[...sum].map(([id, n]) => tile(id, `×${fmt(n)}`)));
+  box.hidden = false;
+  if (!still.matches) [...box.children].forEach((x, i) => x.animate([{ opacity: 0, transform: 'translateY(14px) scale(.8)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: i * 70, fill: 'backwards', easing: 'cubic-bezier(.2,1.3,.4,1)' }));
+  clearTimeout(lootTimer);
+  lootTimer = setTimeout(() => { box.hidden = true; }, 3800);
+  return 3800;
+}
 $('fxTry').onclick = () => { $('stats').close(); showFx('skill') || toast(fx.current() === 'off' ? '演出は「なし」になっています' : '編成に隊員がいません'); drawHud(); };
 $('closeStats').onclick = () => $('stats').close();
 for (const [id, k] of [['maxFive', 'five'], ['maxWeek', 'week']]) $(id).onchange = e => {
@@ -1320,12 +1429,13 @@ for (const [id, k] of [['maxFive', 'five'], ['maxWeek', 'week']]) $(id).onchange
   if (v >= 1) { usage.max[k] = v; saveUsage(); paint(); } else e.target.value = usage.max[k];
 };
 $('resetWindows').onclick = () => {
-  for (const k in WINDOWS) usage[k] = { start: 0, used: 0 };
+  for (const k in WINDOWS) usage[k] = { start: 0, used: 0, got: 0 };
   saveUsage(); paint();
   toast('5時間と週の制限をリセットしました');
 };
 
 roll(usage, Date.now());
+if (grow.depot.op) enter();
 syncTools();
 paint();
 navigator.storage?.persist?.();

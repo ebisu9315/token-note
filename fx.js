@@ -1,10 +1,12 @@
 // トークン消費の演出を動かす。
 // 決まり: 絵は紙と文字の「間」の層に描き、書いた線を隠さない。字の近くほど紙を明るく保ち、技は近くの空いた所を狙う。
-// 文字の帯（#cut）は紙の手前に出るので、ペンが止まったときだけ。触れたら即座に消す。
+// 作戦のカットイン（cutin.js）と文字の帯（#cut）は紙の手前に出るので、ペンが止まったときだけ。触れたら即座に消す。
 import { PAGE_W, PAGE_H, resample, heading, flowOf, onBeat } from './core.js';
-import { OPERATORS, FORMS, deck, level, tidy } from './ops.js';
-import { board, take, peek } from './effects.js';
+import { OPERATORS, FORMS, SLOTS, tidy } from './ops.js';
+import { board, take, peek, choose as draft } from './effects.js';
+import { rank, gain, full, perfect, PLAY } from './growth.js';
 import { painter } from './gl.js';
+import * as cutin from './cutin.js';
 import { SCENES, REST, draw, drawTrail, length, peak, palette } from './scenes.js';
 
 const $ = id => document.getElementById(id);
@@ -26,20 +28,12 @@ let team;
 try { team = tidy(JSON.parse(localStorage.squad ?? 'null')); } catch { team = tidy(null); }
 export const squad = () => team;
 export const saveSquad = () => { try { localStorage.squad = JSON.stringify(team); } catch {} };
-export function setSquad(next) { team = tidy(next); for (const op in decks) decks[op].left = []; saveSquad(); stop(); }
+export function setSquad(next) { team = tidy(next); saveSquad(); stop(); }
 export const members = () => team.list[team.sel].filter(Boolean);
 
-// 次の出番。同じ人の技は、全部出し切るまで繰り返さない
-const decks = {};
-export function cast(op, skill) {
-  const d = decks[op] ??= { left: [], last: null, form: 0 };
-  let k;
-  if (skill === undefined) {
-    if (!d.left.length) d.left = deck(op, d.last, Math.random, team.skill[op]);
-    k = d.last = d.left.pop();
-  } else k = { skill, form: d.form++ % FORMS };
-  return { op, ...k, seed: Math.floor(Math.random() * 1e6) };
-}
+// 技を1つ用意する。絵の型は順に替えて、同じものを続けない
+const forms = {};
+export const cast = (op, skill) => ({ op, skill, form: (forms[op + skill] = (forms[op + skill] ?? -1) + 1) % FORMS, seed: Math.floor(Math.random() * 1e6) });
 
 // ---------- 絵を描く道具 ----------
 const canvas = $('fx'), art = new Image();
@@ -48,6 +42,7 @@ art.src = 'vfx.png';
 export const ready = art.decode().then(() => {
   g = painter(canvas, art);
   if (g) { g.begin(64, 64, 1); g.add(1, 4, 4, 4, 4, 0, [1, 0, 0, 0]); g.ripple(4, 4, 4, 1); g.flush(SCENES.amiya.pal, [1, 0, 0, 8, 8], [0, 0]); g.begin(64, 64, 1); } // 最初の1枚は準備で止まるので、書き始める前に済ませる
+  setTimeout(() => portrait({ op: 'amiya', skill: 1, form: 0, seed: 1 }, 64), 1200); // カットインの絵も同じ
 }).catch(e => console.error('演出の素材を読めませんでした', e));
 // 編成画面用。1コマを c の x,y,w,h に描く（mid = ペンと狙う先の間に寄せる）
 export function still(c, k, t, x, y, w, h, wide = 620) {
@@ -60,6 +55,14 @@ export function still(c, k, t, x, y, w, h, wide = 620) {
   draw(p, k, { x: wide * 0.4, y: tall * 0.58, gx: wide * 0.6, gy: tall * 0.46 }, t);
   p.flush(palette(k), [1, 0, 0, 1, 1], [0, 0]);
   c.drawImage(studio.canvas, x, y, w, h);
+}
+
+// カットインに入れる、その技のいちばんの見せ場の絵
+export function portrait(k, w = 768) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = Math.round(w * 0.546);
+  still(c.getContext('2d'), k, peak(k), 0, 0, c.width, c.height, 520);
+  return c;
 }
 
 // ---------- どこに書いてあるかの地図 ----------
@@ -113,7 +116,7 @@ let W = 0, H = 0, view = { s: 1, x: 0, y: 0 }, frame = 0;
 let live = [];  // 出ている技 { k, t0, x, y, gx, gy（ページ座標） }。出した場所から動かさない。大きな絵がペンについてくると見苦しい
 let path = [];  // 書いた跡の点。1秒で消える
 let pen = null, dots = 0, writing = false, strong = 1, power = 0.6; // strong: 1 = ペンが止まっている、0 = 書いている
-let now = null, line = '', lastCast = -1e9, lastHit = -1e9, went = 0;  // now = バーに出している人
+let now = null, line = '', grew = '', lastCast = -1e9, lastHit = -1e9, went = 0;  // now = バーに出している人
 let flow = localStorage.flow === '-1' ? -1 : 1, steps = []; // 書き進む向き（1 = 右へ、-1 = 左へ）と、それを測るための直前の線
 let held = null; // 構えている技。1画書き終えた瞬間に出す
 export const stats = { parts: 0, q: 1 };
@@ -133,11 +136,14 @@ function appear(k) { // 編成順に1人ずつ登場する
   now = held = k; lastCast = performance.now();
   line = skills[k.skill][1] || pick(write, line);
   team.times[k.op]++;
+  grew = gain(k.op, Math.round(PLAY * members().length / SLOTS)) ? k.op : ''; // 出番のたびに育つ
+  if (grew && full(k.op)) onFull(k.op);
   canvas.dataset.now = `${name} ${skills[k.skill][0]} 型${k.form + 1}`;
 }
 export const casting = () => (theme === 'ops' ? now : null);
 export const tell = (k, text) => { if (now === k && text) line = text; }; // 技が当たったら、セリフを効果の説明に替える
-let onHit = () => {};
+let onHit = () => {}, onFull = () => {};
+export const whenFull = fn => { onFull = fn; }; // 出番で LV の上限に届いたときに呼ぶ
 export const hits = fn => { onHit = fn; }; // 技が当たった瞬間に呼ぶ。帯の出る大技は play() を呼んだ側が受け持つ
 function fire(more) { // 構えた技を、書いた所から出す
   const k = held, u = scale();
@@ -159,7 +165,7 @@ function step(at) {
   live = live.filter(p => at - p.t0 < length(p.k) * 1000);
   path = path.filter(p => at - p.t0 < 1000);
   if (theme === 'ops' && pen && writing && members().length) {
-    if (!held && at - lastCast > REST_MS * peek(board, members()).pace) appear(cast(nextUp())); // 名前とセリフは先に出し、技は書き終わりを待つ
+    if (!held && at - lastCast > REST_MS * peek(board, members()).pace) { const op = nextUp(); appear(cast(op, draft(board, op, team.skill[op]))); } // 名前とセリフは先に出し、技は書き終わりを待つ
     else if (held && at - lastCast > LONG - REST_MS) fire(written());
   }
   if (g.fresh) mapped = g.fresh = false; // 取り上げられた描画先が戻った
@@ -232,12 +238,11 @@ export function lift() {
 }
 export function rest() { writing = false; }
 
-let showing = [], slicing = 0; // 出ている帯の動きと、帯を切るまでのタイマー
+let showing = []; // 出ている帯の動き
 export function clear() { // ペンが触れたとき
-  clearTimeout(slicing);
   for (const a of showing) a.cancel();
   showing = [];
-  document.querySelector('.sliced')?.remove(); $('cut').style.clipPath = '';
+  cutin.stop($('cutin'));
   $('fxLayer').hidden = true; // 重ねたままにしないほうが、書くときの合成が軽い
   if (theme !== 'ops') live = [];
 }
@@ -274,12 +279,13 @@ export function hud(run, ready, five, total, status) {
   $('usage').dataset.fx = theme;
   $('charge').style.transform = `scaleX(${theme === 'off' ? 0 : ready ? 1 : total % CHARGE / CHARGE})`;
   $('charge').classList.toggle('ready', ready);
-  let m = '', label = '', text = '', color = '';
+  let m = '', label = '', text = '', color = '', star = '';
   if (theme === 'ops') {
     const id = now?.op ?? members()[0], o = OPERATORS[id];
+    star = id;
     if (o) {
       color = o.pal[2]; m = icon(o.icon);
-      label = `${o.name} LV${level(team.times[id])}${now ? ` · ${o.skills[now.skill][0]}` : ''}`;
+      label = `${o.name} ${['', '昇進1 ', '昇進2 '][rank(id).e]}LV${rank(id).lv}${grew === id ? '▲' : ''}${now ? ` · ${o.skills[now.skill][0]}` : ''}`;
       text = now ? line : o.write[0];
     } else [label, text] = ['隊員がいません', '右の「編成」から選んでください'];
   } else if (theme === 'arcade') {
@@ -295,16 +301,25 @@ export function hud(run, ready, five, total, status) {
   }
   $('bar').style.setProperty('--fx', color);
   if (m !== badge) $('hudMark').innerHTML = badge = m;
+  $('hudMark').classList.toggle('top', !!star && perfect(star)); // 昇進も LV も最大の人
   put('hudLabel', label); put('hudLine', text);
   chips(theme === 'ops' ? status : []);
 }
 
 // ---------- ペンが止まったときの大きな演出 ----------
 // 当たるまでの時間（ミリ秒）を返す。出せなかったら false。low = 直前に書いた場所が画面の上のほうなら、下に出す
+function show(f, at, low) { $('cut').className = 'none'; $('fxLayer').hidden = false; cutin.run($('cutin'), { ...f, at: at / 1000, low, flow }, clear); }
+// 作戦の結果も、同じカットインで見せる。出せなければ false
+export function announce(f, low) {
+  clear();
+  if (theme !== 'ops' || calm.matches) return false;
+  show({ job: '重装', rank: 0, ...f }, 1500, low);
+  return true;
+}
 export function play(kind, info, low) {
   clear();
   if (theme === 'off' || (theme === 'ops' && !members().length)) return false;
-  const over = kind === 'limit', ms = over ? 2600 : 2000, box = $('cut'), at = over ? 1700 : CUT;
+  const over = kind === 'limit', ms = over ? 2600 : 2000, box = $('cut'), at = over ? 1700 : 850;
   let o = null, k = null;
   if (theme === 'ops') {
     const op = over && now ? now.op : nextUp();
@@ -312,10 +327,11 @@ export function play(kind, info, low) {
     k = cast(op, (!over && team.skill[op]) || Math.max(1, o.skills.length - 1 - (over ? 0 : Math.floor(Math.random() * 2))));
     live = [];
     pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 };
-    appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が切れる瞬間に、技が当たる
+    appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が砕ける瞬間に、技が当たる
+    if (!calm.matches) { show({ title: over ? '理性 枯渇' : o.skills[k.skill][0], tag: over ? `${info.name}制限 到達` : `SKILL ${k.skill}`, talk: `「${over ? o.limit : o.skills[k.skill][1]}」`, en: o.en, icon: o.icon, pal: o.pal, job: o.job, hero: portrait(k), rank: rank(op).e, top: perfect(op) }, at, low); return at; }
   }
   const [mk, title, sub, talk] = {
-    ops: () => [icon(o.icon), over ? '理性 枯渇' : o.skills[k.skill][0], over ? `${info.name}制限 到達` : o.en, `「${over ? o.limit : o.skills[k.skill][1]}」`],
+    ops: () => ['', over ? '理性 枯渇' : o.skills[k.skill][0], over ? `${info.name}制限 到達` : o.en, `「${over ? o.limit : o.skills[k.skill][1]}」`],
     arcade: () => ['', over ? `${info.name}制限 到達！` : pick(['爆書き！！', '止まらない！', '超消費！！', 'キマった！']), over ? 'LIMIT BREAK' : `+${fmt(CHARGE)} TOKENS`, ''],
     term: () => ['', over ? '● Limit reached' : '● Write(note.md)', '', over ? `⎿ ${info.name}制限に達しました · ${info.reset}に回復` : `⎿ +${fmt(CHARGE)} tokens · 累計 ${fmt(info.total)}`],
     ink: () => ['', over ? `${info.name}分のインクを使い切りました` : 'インクを一瓶ぶん使いました', '', over ? `${info.reset}に満タンに戻ります` : `累計 ${fmt(info.total)} tokens`],
@@ -323,37 +339,10 @@ export function play(kind, info, low) {
   $('cutMark').innerHTML = mk;
   put('cutTitle', title); put('cutSub', sub); put('cutTalk', talk);
   $('fxLayer').hidden = false;
-  $('fxLayer').style.setProperty('--fx', o?.pal[2] ?? '');
-  $('fxLayer').style.setProperty('--deep', o?.pal[1] ?? '');
-  box.dataset.en = o?.en ?? '';
   box.className = `${theme}${low ? ' low' : ''}`;
-  if (theme === 'ops' && !calm.matches) { slash(box, at); return at; }
   const enter = calm.matches ? 'none' : { arcade: 'scale(2.5)', term: 'translateY(12px)', ink: 'none' }[theme];
-  const show = box.animate([{ opacity: 0, transform: enter }, { opacity: 1, transform: 'none', offset: 0.1 }, { opacity: 1, transform: 'none', offset: 0.85 }, { opacity: 0, transform: 'none' }], { duration: ms, easing: 'ease-out' });
-  show.onfinish = clear; showing = [show];
+  const anim = box.animate([{ opacity: 0, transform: enter }, { opacity: 1, transform: 'none', offset: 0.1 }, { opacity: 1, transform: 'none', offset: 0.85 }, { opacity: 0, transform: 'none' }], { duration: ms, easing: 'ease-out' });
+  anim.onfinish = clear; showing = [anim];
   if (REST[theme] && g && !calm.matches) { pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 }; launch({ rest: theme, form: 0, seed: Math.floor(Math.random() * 1e6) }, 190, 270, 150); }
   return 600;
-}
-// 作戦の帯。一瞬で走り込み、名前を見せ、at で斜めの一閃に切られて上下に分かれる
-const CUT = 850;
-function slash(box, at) {
-  const h = box.offsetHeight, w = box.offsetWidth, layer = $('fxLayer'), IN = 'cubic-bezier(.05,.9,.1,1)', x = v => `translateX(${v * flow}px)`;
-  const run = (el, frames, duration, delay = 0, more = {}) => { const a = el.animate(frames, { duration, delay, fill: 'both', ...more }); showing.push(a); return a; };
-  layer.style.setProperty('--cut', `${box.offsetTop + h / 2}px`);
-  run(box, [{ transform: `translateX(${-110 * flow}%)` }, { transform: 'none' }], 170, 0, { easing: IN });
-  // 文字は帯より遅れて飛び込み、止まりきらずに少しずつ流れる
-  for (const [id, from, wait] of [['cutMark', -160, 40], ['cutSub', -240, 60], ['cutTitle', -420, 80], ['cutTalk', -160, 130]])
-    run($(id), [{ transform: x(from), opacity: 0, easing: IN }, { transform: x(-20), opacity: 1, offset: 180 / (at - wait) }, { transform: 'none', opacity: 1 }], at - wait, wait);
-  run(box, [{ transform: x(160) + ' translateY(-50%)' }, { transform: 'translateY(-50%)' }], at, 0, { pseudoElement: '::after', easing: 'cubic-bezier(.05,.7,.4,1)' });
-  // 一閃
-  const turn = 'translateY(-50%) rotate(-11deg)';
-  run(layer, [{ transform: `${turn} scale(0,1)`, opacity: 1, easing: IN }, { transform: `${turn} scale(1,1)`, opacity: 1, offset: 0.3 }, { transform: `${turn} scale(1,0)`, opacity: 1 }], 300, at - 60, { pseudoElement: '::after' });
-  run(layer, [{ opacity: 0 }, { opacity: 0.62, offset: 0.25 }, { opacity: 0 }], 200, at - 50, { pseudoElement: '::before' });
-  slicing = setTimeout(() => {
-    const low = box.cloneNode(true), k = Math.tan(11 * Math.PI / 180) * w / 2, y = v => `${v}px`;
-    low.classList.add('sliced'); layer.append(low);
-    // 一閃と同じ傾きで切る
-    box.style.clipPath = `polygon(0 -20px,100% -20px,100% ${y(h / 2 - k)},0 ${y(h / 2 + k)})`; low.style.clipPath = `polygon(0 ${y(h / 2 + k)},100% ${y(h / 2 - k)},100% ${y(h + 20)},0 ${y(h + 20)})`;
-    for (const [el, m] of [[box, 1], [low, -1]]) { const a = run(el, [{ transform: 'none', opacity: 1, easing: 'cubic-bezier(.1,.8,.3,1)' }, { transform: `translate(${m * 26}px,${-m * 9}px)`, opacity: 1, offset: 0.42, easing: 'cubic-bezier(.6,0,.9,.4)' }, { transform: `translate(${m * w * 1.1}px,${-m * w * 0.21}px)`, opacity: 1 }], 360); if (m > 0) a.onfinish = clear; }
-  }, at);
 }
