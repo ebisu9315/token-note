@@ -4,7 +4,7 @@ import { onFrame, offFrame } from './core.js';
 
 const box = document.getElementById('combo'), c = box.getContext('2d');
 const still = matchMedia('(prefers-reduced-motion:reduce)');
-const EM = 72, TOP = 112, CHARS = [...'0123456789,COMB'];
+const EM = 72, TOP = 112, CHARS = [...'0123456789, TOALDMGE'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), out = t => 1 - (1 - t) ** 3, rnd = (a, b) => a + Math.random() * (b - a);
 // 赤いダメージ: 数字の高さ、出た瞬間の倍率、消えるまでの秒、合計のはね方、火花の数
 const HIT = { write: [20, 1.5, 0.8, 0, 0], small: [28, 1.7, 1, 0.14, 12], wide: [36, 1.9, 1.15, 0.24, 28], grand: [48, 1.9, 1.5, 0.36, 50] };
@@ -184,7 +184,7 @@ function draw(at) {
   base();
   pops = pops.filter(p => (p.t += dt) < HIT[p.kind][2]);
   label = clamp(label + (pops.length ? -8 : 4) * dt, 0, 1);
-  if (label) { c.globalAlpha = label; line('COMBO', 4, -cap - 18, 0.27, 7); }
+  if (label) { c.globalAlpha = label; line('TOTAL DAMAGE', 4, -cap - 18, 0.27, 5); }
   for (const p of pops) damage(p);
   c.globalAlpha = 1;
   if (busy || pops.length || label < 1 || bits.length || wave) { frame = 1; onFrame(step); } // 動きがなければ休む

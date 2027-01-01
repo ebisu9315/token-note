@@ -1374,14 +1374,14 @@ function settle(box, now) {
 }
 function paint() {
   const now = Date.now(), team = fx.members(), all = life(board, team), rest = writing() ? 1 : 1 - (now - run.last) / 1000 / all;
-  if (run.start && rest <= 0) { toast(`コンボ終了 ${fmt(run.tokens)} tokens`); run = newRun(); reset(); combo.reset(); }
+  if (run.start && rest <= 0) { toast(`コンボ終了　総ダメージ ${fmt(run.tokens)}`); run = newRun(); reset(); combo.reset(); }
   const box = $('combo');
   if (!run.start || fx.current() === 'off') box.hidden = true;
   else if (W) {
     settle(box, now);
     box.hidden = false;
     combo.show(run.tokens, rest, fx.tint(), now, 1 - grace(board, team) / all);
-    const say = `コンボ ${fmt(run.tokens)}`; if (box.getAttribute('aria-label') !== say) box.setAttribute('aria-label', say);
+    const say = `総ダメージ ${fmt(run.tokens)}`; if (box.getAttribute('aria-label') !== say) box.setAttribute('aria-label', say);
   }
   text($('totalNum'), fmt(shown));
   drawHud();
