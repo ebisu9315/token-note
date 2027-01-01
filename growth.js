@@ -203,6 +203,8 @@ const list = [
   ]],
   // スキルの本。本家では敵の群れなので、HPは SoC の作戦にそろえた
   ['book', [['CA-2', '探査基地一掃', '怪鳥', 12000, '術', [[3301, 3]]], ['CA-3', '巡回経路一掃', '暴徒', 20000, '術', [[3302, 3], [3301, 2]]], ['CA-5', '戦略要路一掃', '飛龍', 30000, '術', [[3303, 3], [3302, 2]]]]],
+  // 龍門幣。本家でもらえる額の3倍（技や制限の報酬とそろえた）
+  ['gold', [['CE-1', '個人家具護送（初級）', '兵士', 12000, '術', [[LMD, 5100]]], ['CE-3', '希少原料護送（中級）', '流れ者', 20000, '物理', [[LMD, 12300]]], ['CE-6', '実験機材護送（上級）', 'クラッシャー', 30000, '術', [[LMD, 30000]]]]],
   ['boss', [
     ['6-16', '黒うさぎ、白うさぎ', 'フロストノヴァ・冬痕', 30000, '物理', [[30054, 1], [30063, 1]]], ['5-10', '長夜の黎明', 'ファウスト', 37000, '', [[30064, 1], [30063, 1]]], ['10-17', 'そびえたつ城壁', 'マンフレッド', 40000, '術', [[31054, 1], [31053, 1]]],
     ['7-18', '愛国者の死', 'パトリオット', 45000, '', [[30044, 1], [30043, 1]]], ['R8-11', '国土覆う「黒雪」', '「皇帝の利刃」', 50000, '術', [[31034, 1], [31033, 1]]], ['9-19', '長き夜を照らす戦火', 'マンドラゴラ', 50000, '術', [[30104, 1], [30103, 1]]],
@@ -216,7 +218,7 @@ const list = [
 ];
 const PAR = 2000; // 5時間で60万の速さ（1分あたり）。この速さで削りきれる時間の1.5倍+3分を、制限時間にする（5分きざみ）
 const EXTRA = { boss: [[3401, 1], [3402, 5]], last: [[3401, 1], [3403, 3]] }; // モジュールの材料。本家では作戦から落ちないので、章ボスと決戦に足した
-export const KINDS = { mid: '中ボス', soc: 'SoC', book: 'アーツ学', boss: '章ボス', last: '決戦' };
+export const KINDS = { mid: '中ボス', soc: 'SoC', book: 'アーツ学', gold: '龍門幣', boss: '章ボス', last: '決戦' };
 export const RAIDS = Object.fromEntries(list.flatMap(([kind, l]) => l.map(([id, name, boss, hp, weak, drop, phases = 1]) => [id, { id, kind, min: Math.max(10, Math.round((hp * phases / PAR * 1.5 + 3) / 5) * 5), name, boss, hp: hp * phases, weak, phases, drop: drop[0] === 's' || drop[0] === 'S' ? drop.slice(1).map(j => [3200 + j * 10 + (drop[0] === 's' ? 1 : 3), drop[0] === 's' ? 2 : 1]) : [...drop, ...(EXTRA[kind] ?? [])], either: typeof drop[0] === 'string' }])));
 export const jobsOf = id => SOC[Math.floor((id - 3200) / 10) - 1]; // SoC の職業
 const WEAK = 1.3;
@@ -226,7 +228,8 @@ export const speed = () => (depot.pace[0] > 5 ? depot.pace[1] / depot.pace[0] : 
 export function tempo(sec, tokens) { const k = 0.5 ** (sec / 60 / 120); depot.pace = [depot.pace[0] * k + sec / 60, depot.pace[1] * k + tokens]; } // 2時間前の書き方は半分の重さで数える
 // ボスの体力の倍率 h で、もらえるものが何倍になるか。上げるほど、かかる時間より多くもらえ、下げると時間より減る
 export const bounty = (h = depot.hard) => (h < 1 ? h * h : h ** 1.5);
-export const drops = raid => raid.drop.map(([id, n]) => [id, n * bounty()]); // もらえる見込みの個数。端数は、その割合で1つ増える
+const coins = raid => (raid.kind === 'gold' ? [] : [[LMD, raid.hp / 4]]); // どの作戦でももらえる龍門幣。龍門幣の作戦は、落とすものに入っている
+export const drops = raid => [...raid.drop, ...coins(raid)].map(([id, n]) => [id, n * bounty()]); // もらえる見込みの個数。端数は、その割合で1つ増える
 
 export function start(id, team, now) { const max = Math.round(RAIDS[id].hp * depot.hard); return depot.op = { id, hp: max, max, start: now, end: now + limit(RAIDS[id], team) * 1000 }; }
 // ボスに当たった。'phase' = 次の形態へ、'win' = 倒した
@@ -238,10 +241,10 @@ export function hurt(n) {
 export function win(team, now, rand = Math.random) { // 素材を渡す
   const { id, max, start } = depot.op, r = RAIDS[id], h = max / r.hp, gift = bounty(h), easy = h < 0.999, sec = Math.round((now - start) / 1000), [n, best] = depot.clears[id] ?? [0, 0], first = !n && !easy, one = r.either && useful(r.drop.map(x => x[0]), team, rand);
   const main = r.drop.filter(d => !one || d[0] === one).map(([id, n]) => [id, Math.floor(n * gift + rand())]).filter(d => d[1]);
-  const more = first ? [[useful(pool({ mid: 3, soc: 3, book: 3, boss: 4, last: 5 }[r.kind]), team, rand), 1]] : [];
+  const more = first ? [[useful(pool({ mid: 3, soc: 3, book: 3, gold: 3, boss: 4, last: 5 }[r.kind]), team, rand), 1]] : [];
   if (!easy) depot.clears[id] = [n + 1, best ? Math.min(best, sec) : sec]; // 体力を下げたときは、撃破の記録にも初回の報酬にも数えない
   depot.op = null;
-  return { raid: r, sec, first, got: give([...main, ...more, ...records(r.hp * gift * 0.4), [LMD, Math.round(r.hp * gift / 4)]]) };
+  return { raid: r, sec, first, got: give([...main, ...more, ...records(r.hp * gift * 0.4), ...coins(r).map(([id, n]) => [id, Math.round(n * gift)])]) };
 }
 // その素材を落とす作戦
 export const sources = id => Object.values(RAIDS).filter(r => r.drop.some(d => d[0] === +id));

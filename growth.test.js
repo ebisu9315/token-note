@@ -110,14 +110,16 @@ test('作戦: 弱点・形態・勝ち・初回の報酬・制限時間', () => 
   const team = ['chen', 'saria'];
   for (const r of Object.values(g.RAIDS)) {
     fresh(); g.start(r.id, team, 0);
-    assert.ok(r.hp / 2000 < r.min * 0.9 && r.min >= 10 && r.drop.every(([id, n]) => g.ITEMS[id] && n >= 1), r.id); // ふつうの速さなら間に合う
+    assert.ok(r.hp / 2000 < r.min * 0.9 && r.min >= 10 && r.drop.every(([id, n]) => g.info(id) && n >= 1), r.id); // ふつうの速さなら間に合う
     let forms = 0, end = '';
     while (end !== 'win') { end = g.hurt(r.hp / 20); forms += end === 'phase'; }
     const a = g.win(team, 90000); assert.equal(forms, r.phases - 1, r.id); assert.ok(a.first && a.sec === 90 && !g.depot.op);
-    assert.equal(a.got.filter(([id]) => g.ITEMS[id]).length, (r.either ? 1 : r.drop.length) + 1, r.id);
+    assert.equal(a.got.filter(([id]) => g.ITEMS[id]).length, (r.either ? 1 : r.drop.filter(([id]) => g.ITEMS[id]).length) + 1, r.id);
+    assert.deepEqual(a.got.filter(([id]) => id === g.LMD), [[g.LMD, r.kind === 'gold' ? r.drop[0][1] : r.hp / 4]], r.id); // 龍門幣は1回だけ渡す
     g.start(r.id, team, 0); while (g.hurt(r.hp) !== 'win'); assert.ok(!g.win(team, 80000).first); assert.deepEqual(g.depot.clears[r.id], [2, 80]);
   }
   fresh({ lmd: 0, hard: 2 }); assert.equal(g.start('1-8', team, 0).max, 12000); for (const h of [1.25, 1.5, 2, 3, 4]) assert.ok(g.bounty(h) > h); for (const h of [0.25, 0.5, 0.75]) assert.ok(g.bounty(h) < h); // 上げるほど得、下げるほど損
+  const coin = g.sources(g.LMD); assert.deepEqual(coin.map(r => r.id), ['CE-1', 'CE-3', 'CE-6']); coin.reduce((a, r) => { const v = r.drop[0][1] / r.hp; assert.ok(v > a, r.id); return v; }, 1 / 4); // 龍門幣の作戦は、上の級ほど割がよい
   const beat = (hard, roll) => { fresh({ lmd: 0, hard }); g.start('1-8', team, 0); while (g.hurt(1e4) !== 'win'); return g.win(team, 9000, () => roll); };
   assert.deepEqual(beat(4, 0).got[0], [30032, 16]); assert.deepEqual([beat(0.25, 0.5).got.some(x => x[0] === 30032), g.depot.clears['1-8'], g.has(g.LMD)], [false, undefined, 94]); assert.ok(beat(0.5, 0.6).got[0][1] === 1 && !beat(0.5, 0.6).first);
   const r = g.RAIDS['1-8'], low = g.limit(r, ['saria']); g.gain('saria', 1e9); assert.ok(g.limit(r, ['saria']) > low && low > r.min * 60);
