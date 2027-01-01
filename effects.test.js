@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
-import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset, effect, boost } from './effects.js';
+import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset, effect, boost, piled, pile, worth, LAYERS, GAIN, FULL } from './effects.js';
 import { depot, CAPS, unlocked } from './growth.js';
 import { GEAR } from './gear.js';
 
@@ -145,4 +145,16 @@ test('どの編成でも、火力の目安は行きすぎない', () => {
     assert.ok(Object.values(f).every(Number.isFinite) && f.power > 0.1 && f.power < [8, 12, 18][e] && f.pace >= 1 && f.pace < 3, JSON.stringify([team, f]));
   }
   elite(0); const b = fresh(); for (const op of ids) { act(b, op, 1, 1, ids); assert.ok(status(b, ids).every(s => s.length === 3 && !/NaN|Inf|undef/.test(s.join()))); }
+});
+
+test('スキルの重ね: 書いた分だけ重なり、約50分で最大になり、コンボが切れると消える', () => {
+  assert.deepEqual([worth(3, 999), worth(60, 999), worth(3, 1), worth(60, 20), worth(3, 0)], [3, 10, 0.1, 2, 0]); // 書かずに待っても、点を打つだけでも、ほとんど重ならない
+  const go = (team, sec, credit) => { const b = fresh(); for (let t = 0; t < sec; t += 5) { const op = take(b, team); act(b, op, choose(b, op), 100, team, { sec: credit }); } return b; };
+  const mean = (b, team) => { const l = team.flatMap(op => EFFECTS[op].map((_, i) => pile(b, op, i + 1)).filter((_, i) => b.pile[op + (i + 1)] !== undefined)); return l.reduce((a, x) => a + x, 0) / l.length / LAYERS; };
+  for (const team of [['amiya'], ['amiya', 'chen', 'surtr', 'silverash']]) { const m = [0.5, 1.2].map(k => mean(go(team, FULL * k, 5), team)); assert.ok(m[0] > 0.35 && m[0] < 0.6 && m[1] > 0.95, `${team} ${m}`); assert.equal(mean(go(team, FULL, 0), team), 0); } // 人数によらない
+  const a = fresh(), b = fresh(), hit = x => x.hits.reduce((n, v) => n + v, 0); b.pile.skalter3 = 1; b.pile.chen1 = 1;
+  assert.ok(piled(b, 'skalter', 3).atk[0] > piled(a, 'skalter', 3).atk[0] && piled(a, 'skalter', 3) === effect('skalter', 3) && piled(b, 'skalter', 3).time === effect('skalter', 3).time); // 時間は伸びない
+  assert.ok(Math.abs(hit(act(b, 'chen', 1, 100, ['chen'])) / hit(act(a, 'chen', 1, 100, ['chen'])) - 1 - GAIN * LAYERS) < 1e-6);
+  assert.equal(pile(b, 'chen', 1), LAYERS); act(b, 'chen', 1, 100, ['chen'], { grand: true, sec: 99 }); assert.equal(status(b, ['chen'])[0][0], '重');
+  Object.assign(board, { pile: { chen1: 0.5 } }); const s = freeze(); reset(); assert.equal(pile(board, 'chen', 1), 0); thaw(s); assert.equal(pile(board, 'chen', 1), LAYERS / 2); reset();
 });

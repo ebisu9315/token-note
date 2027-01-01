@@ -9,7 +9,7 @@ import { dock, SIDES } from './dock.js';
 import * as fx from './fx.js';
 import * as combo from './combo.js';
 import { berth } from './cutin.js';
-import { MARKS, effect, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
+import { MARKS, GAIN, LAYERS, worth, pile as layers, piled, board, reset, act, stroke, grace, life, resume, status, describe, isArts, freeze, thaw } from './effects.js';
 import * as grow from './growth.js';
 import { openSquad } from './squad.js';
 import { openRaids, openStaff, wire, tile, emblem, FOE } from './base.js';
@@ -605,10 +605,11 @@ function charge(units) {
 function strike(kind, k) {
   if (!run.start) return;
   const base = damage(kind, run.wrote / usage.rate / (k ? board.pace : 1)) * usage.rate, left = 1 - usage.five.used / usage.max.five; // 早く出た技は、書いた量が少なくても弱くならない
-  const { hits, dp } = k ? act(board, k.op, k.skill, base, fx.members(), { left, grand: kind === 'grand' }) : { hits: [base], dp: 0 }, mine = run;
-  if (kind !== 'grand') run.wrote = 0;
+  const { hits, dp } = k ? act(board, k.op, k.skill, base, fx.members(), { left, grand: kind === 'grand', sec: worth((Date.now() - (run.struck ?? run.start)) / 1000, run.wrote / usage.rate) }) : { hits: [base], dp: 0 }, mine = run;
+  if (kind !== 'grand') { run.wrote = 0; run.struck = Date.now(); }
   hits.forEach((n, i) => setTimeout(() => { if (run === mine) land(n, kind, i, k); }, i * 70));
-  if (k) fx.tell(k, describe(effect(k.op, k.skill), true));
+  const n = k ? layers(board, k.op, k.skill) : 0;
+  if (k) fx.tell(k, [n && `重ね${n === LAYERS ? '最大' : n}（+${Math.round(n * GAIN * 100)}%）`, describe(piled(board, k.op, k.skill), true)].filter(Boolean).join('　'));
   const was = meter();
   usage.dp += dp / 100 * fx.CHARGE * usage.rate;
   gauge(was);
@@ -1229,7 +1230,7 @@ const left = ms => {
   const m = Math.ceil(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}日${h % 24}時間` : h ? `${h}時間${m % 60}分` : `${m}分`;
 };
-const newRun = () => ({ start: 0, last: 0, tokens: 0, strokes: 0, shown: 0, wrote: 0 }); // wrote = 前の技から書いた量
+const newRun = () => ({ start: 0, last: 0, tokens: 0, strokes: 0, shown: 0, wrote: 0 }); // wrote = 前の技から書いた量、struck = 前の技が当たった時刻
 let run = newRun();
 try { // 別のアプリを見ている間に iPad がこのアプリを閉じても、猶予が残っていればコンボを続ける
   const c = JSON.parse(localStorage.combo);

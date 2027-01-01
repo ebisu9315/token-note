@@ -132,11 +132,29 @@ export function effect(op, skill) { // いまの強さでの効果。画面の�
 // 得意技は半分の回数でたまる（ほかの技も見せたいので、2回に1回まで）。昇進2で2割早くなる
 export const every = (op, skill, star) => { const n = NEED[op].length; return n < 2 ? 1 : Math.max(star === skill ? 2 : 1, Math.round(NEED[op][skill - 1] * might(op).sp * at(op, skill, 'sp') * (star === skill ? 0.5 : 1))); };
 // 実際に出る割合。何回に1回か。軽い技は、ほかの技がたまるまでのつなぎにも使うので、every より多く出る
+const shares = new Map();
 export function share(op, skill, star) {
-  const b = { tank: {} };
-  let n = 0;
-  for (let i = 0; i < 240; i++) n += choose(b, op, star) === skill;
-  return 240 / n;
+  const id = [op, star, unlocked(op), EFFECTS[op].map((_, i) => every(op, i + 1, star))].join();
+  if (!shares.has(id)) {
+    const b = { tank: {} }, n = EFFECTS[op].map(() => 0);
+    for (let i = 0; i < 240; i++) n[choose(b, op, star) - 1]++;
+    shares.set(id, n.map(x => 240 / x));
+  }
+  return shares.get(id)[skill - 1];
+}
+// ---------- スキルの重ね。コンボの間、同じスキルを出すたびに重なり、威力と攻撃の効果が強くなる ----------
+// 得意技にしなければ、どのスキルも約50分で最大になる。1回で重なる量は、その間に出る回数から決まる（めったに出ない技ほど多い）
+export const LAYERS = 20, GAIN = 0.04, FULL = 50 * 60; // 段の数、1段で強くなる割合、最大までの秒
+export const WAIT = 10, INK = 10; // 1回に数えるのは10秒まで。書いた量が1秒あたり10トークンに足りなければ、その分だけ少なく数える
+export const worth = (sec, wrote) => Math.max(0, Math.min(sec, WAIT, wrote / INK)); // 前の技からの秒数と書いた量 → 重ねに数える秒数。考えている時間や、点を打っただけの分は重ならない
+export const pile = (b, op, skill) => Math.floor((b.pile[`${op}${skill}`] ?? 0) * LAYERS + 1e-9);
+function heap(b, op, skill, sec, size) { const k = `${op}${skill}`; b.pile[k] = Math.min(1, (b.pile[k] ?? 0) + sec * size * Math.min(24, share(op, skill, 0)) / FULL); } // 得意技でなければ出ない技は、share が無限になる
+export function piled(b, op, skill) { // 重ねた分も入れた効果（威力の分は act で掛ける）
+  const e = effect(op, skill), k = 1 + GAIN * pile(b, op, skill), out = { ...e };
+  if (k === 1) return e;
+  for (const key of ['atk', 'vul', 'echo']) if (e[key]?.[0] > 0) out[key] = [Math.round(e[key][0] * k * 100) / 100, ...e[key].slice(1)];
+  if (e.bomb) out.bomb = [e.bomb[0], Math.round(e.bomb[1] * k * 100) / 100];
+  return out;
 }
 // 次に出す技の番号。使えるのは昇進で解放した技だけ（まだの技もたまり続け、解放したらすぐ出る）。たまった技のうち、得意技、なければいちばん珍しいもの（同じなら、長く出ていないもの）。どれもたまっていなければ、いちばん軽い技でつなぐ（強い技が、約束より多く出ないように）。8回待った技は先に出す。昇進2では、2回でたまる技が2つあると、残りが出なくなるため
 export function choose(b, op, star = 0) {
@@ -161,7 +179,7 @@ export const TALENTS = {
 const pct = v => `${Math.round(v * 100)}%`, sign = v => (v < 0 ? '−' : '+') + Math.abs(v), turns = n => (n === ON ? 'コンボが続く間' : `次の${n}回`);
 const whose = w => (w ? `${WHO[w] ?? w}の` : '');
 // 印。カード、スキルの説明、書いている間のバーで、同じ字は同じ意味
-export const MARKS = { 攻: '味方の攻撃力', 脆: '敵が受けるダメージ', 速: '技の間隔の短さ', 続: '続けて出る', 止: '足止め（効果が減らない）', 追: '1画ごとの追加ダメージ', 爆: '爆発まで', 溜: '考えてためた技', 大: '大技ゲージ', 時: 'コンボの予備時間', 守: 'コンボの猶予', 耐: '時間切れで1分踏みとどまる' };
+export const MARKS = { 攻: '味方の攻撃力', 脆: '敵が受けるダメージ', 速: '技の間隔の短さ', 続: '続けて出る', 止: '足止め（効果が減らない）', 追: '1画ごとの追加ダメージ', 爆: '爆発まで', 溜: '考えてためた技', 大: '大技ゲージ', 時: 'コンボの予備時間', 守: 'コンボの猶予', 重: 'スキルの重ね（出すほど強い）', 耐: '時間切れで1分踏みとどまる' };
 const MARK = { atk: '攻', vul: '脆', spd: '速', quick: '速', sp: '続', call: '続', copy: '続', again: '続', stop: '止', echo: '追', bomb: '爆', charge: '溜', dp: '大', time: '時', heal: '時', def: '守', guard: '耐' };
 export const describe = (e, brief) => explain(e, brief).map(x => x[1]).join(' / ');
 export function explain(e, brief) { // [印, 文] の並び。brief = ほかの隊員に効くところだけ
@@ -223,7 +241,7 @@ export function tags(op) {
 // ---------- 戦況。コンボが切れるまで続く ----------
 export const GRACE = 180, POOL = 420, GUARD = 60, MOST = 9, THINK = 30; // 猶予・予備時間の上限・踏みとどまる長さ（秒）、倍率の上限、手を止めて1回分たまるまで（秒）
 const LEAST = 120, HASTE = 0.35, FASTEST = 0.5, CHAIN = 0.4; // HASTE = 攻撃速度の上限、FASTEST = 間隔の下限。これより詰めると技が重なりすぎて字が読みにくい。CHAIN = すぐに続くとき
-export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, charge: 0, pace: 1, prev: null, extra: false, tank: {} }); // tank = 技ごとの、たまり具合
+export const fresh = () => ({ turn: 0, count: 0, buffs: [], echo: [], bombs: [], soon: [], tired: [], uses: {}, pool: 0, guard: 0, stop: 0, sp: 0, charge: 0, pace: 1, prev: null, extra: false, tank: {}, pile: {} }); // tank = 技ごとの、たまり具合、pile = スキルごとの重ね（0〜1）
 export const board = fresh();
 export const reset = () => Object.assign(board, fresh());
 
@@ -257,12 +275,13 @@ export function take(b, team) {
   return op;
 }
 
-// 技が当たった。base = 効果のないときのダメージ、left = 5時間制限の残り（0〜1）。返すもの = 当たるごとのダメージと、大技ゲージに足す%
-export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) {
-  const e = effect(op, skill), raw = EFFECTS[op][skill - 1].pow ?? 1, key = `${op}${skill}`, used = b.uses[key] ?? 0, more = grand ? 0 : Math.min(e.charge ?? 0, b.charge), n = (e.n ?? 1) * (1 + more);
+// 技が当たった。base = 効果のないときのダメージ、left = 5時間制限の残り（0〜1）、sec = 重ねに数える秒数。返すもの = 当たるごとのダメージと、大技ゲージに足す%
+export function act(b, op, skill, base, team, { left = 1, grand = false, sec = 0 } = {}) {
+  if (!grand) heap(b, op, skill, sec, team.length);
+  const e = piled(b, op, skill), raw = EFFECTS[op][skill - 1].pow ?? 1, key = `${op}${skill}`, used = b.uses[key] ?? 0, more = grand ? 0 : Math.min(e.charge ?? 0, b.charge), n = (e.n ?? 1) * (1 + more);
   b.charge -= more;
   const own = grand ? 1 : raw * (1 + more) * (1 + (e.grow ? e.grow[0] * Math.min(used, e.grow[1]) : 0) + (e.open && b.count < e.open[1] ? e.open[0] : 0) + (e.low && left <= e.low[0] ? e.low[1] : 0)); // 帯の大技はもともと大きいので、威力は掛けない
-  const { pow: power, dp: gift } = might(op), total = base * power * boost(op, skill) * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
+  const { pow: power, dp: gift } = might(op), total = base * power * boost(op, skill) * (1 + GAIN * pile(b, op, skill)) * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
   const hits = Array(n).fill(total / n);
   b.uses[key] = used + 1; b.count++;
   for (const m of b.bombs) { m.sum += total * m.v; m.left--; }
@@ -290,7 +309,7 @@ export function act(b, op, skill, base, team, { left = 1, grand = false } = {}) 
     if (f.call) { const next = team.map((_, i) => team[(b.turn + i) % team.length]).find(x => x !== op && fits(f.call, x)); if (next) b.soon.push({ op: next, in: 0, now: true }); }
   };
   add(op, key, e);
-  if (e.copy && b.prev) add(op, `copy${b.prev}`, effect(...b.prev));
+  if (e.copy && b.prev) add(op, `copy${b.prev}`, piled(b, ...b.prev));
   if (!e.copy) b.prev = [op, skill];
   return { hits, dp };
 }
@@ -322,7 +341,9 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 export function status(b, team, away = 0) {
   const all = (key, mark, show) => { const l = b.buffs.filter(x => x.key === key && x.who !== 'self'), v = l.reduce((n, x) => n + x.v, 0), left = Math.max(...l.map(x => x.left)); return l.length ? [[mark, show(v), left === ON ? '' : left]] : []; };
   const echo = b.echo.reduce((n, x) => n + x.v, 0), more = Math.max(...b.echo.map(x => (x.left === ON ? 0 : x.left)), 0), extra = grace(b, team) - GRACE, { pool, guard } = spare(b, team, away), charge = Math.min(2, b.charge + Math.floor(away / THINK));
+  const each = team.flatMap(op => usable(op).map((_, i) => pile(b, op, i + 1))), high = each.reduce((n, x) => n + x, 0) / each.length; // 使えるスキルの平均
   return [
+    ...(high ? [['重', `+${pct(high * GAIN)}`, '']] : []),
     ...all('atk', '攻', v => `+${pct(v)}`), ...all('vul', '脆', v => `+${pct(v)}`), ...all('spd', '速', v => `+${pct(Math.min(HASTE, v))}`),
     ...(b.stop ? [['止', '', b.stop]] : []), ...(b.echo.length ? [['追', `+${pct(echo)}`, more || '']] : []), ...(b.bombs.length ? [['爆', '', Math.min(...b.bombs.map(m => m.left))]] : []),
     ...(charge && team.some(op => usable(op).some(e => e.charge)) ? [['溜', '', charge]] : []), ...(Math.round(extra) ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
