@@ -1,7 +1,7 @@
 // トークン消費の演出を動かす。
 // 決まり: 絵は紙と文字の「間」の層に描き、書いた線を隠さない。字の近くほど紙を明るく保ち、技は近くの空いた所を狙う。
 // 作戦のカットイン（cutin.js）と文字の帯（#cut）は紙の手前に出るので、ペンが止まったときだけ。触れたら即座に消す。
-import { PAGE_W, PAGE_H, resample, heading, flowOf, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, resample, heading, flowOf, onFrame, offFrame } from './core.js';
 import { OPERATORS, FORMS, SLOTS, tidy } from './ops.js';
 import { board, take, peek, choose as draft } from './effects.js';
 import { rank, gain, full, perfect, PLAY } from './growth.js';
@@ -74,8 +74,10 @@ export function marks(strokes) { fresh = strokes; }
 export function backdrop(cells, grid) { print = cells; flat = !grid; } // このあと marks() を呼ぶ
 function mark(x0, y0, x1, y1) {
   const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / CELL) || 1;
-  for (let i = 0; i <= n; i++) map[clamp(Math.floor((y0 + (y1 - y0) * i / n) / CELL), 0, GH - 1) * GW + clamp(Math.floor((x0 + (x1 - x0) * i / n) / CELL), 0, GW - 1)] = 255;
-  mapped = false;
+  for (let i = 0; i <= n; i++) {
+    const at = clamp(Math.floor((y0 + (y1 - y0) * i / n) / CELL), 0, GH - 1) * GW + clamp(Math.floor((x0 + (x1 - x0) * i / n) / CELL), 0, GW - 1);
+    if (!map[at]) { map[at] = 255; mapped = false; } // 変わったときだけ、地図をGPUへ送り直す
+  }
 }
 // 画面の四角のうち、書いた線や印刷の字がある割合（0〜1）
 export function cover(x, y, w, h) {
@@ -125,7 +127,7 @@ let slow = 0, before = 0;
 export function size(w, h) { W = w; H = h; stats.q = Math.min(1.25, devicePixelRatio || 1); }
 export function look(v) { view = v; }
 export function setPower(v) { power = v / 100; }
-const wake = () => { if (g && !frame && !calm.matches) { before = 0; frame = requestAnimationFrame(step); } };
+const wake = () => { if (g && !frame && !calm.matches) { before = 0; frame = 1; onFrame(step); } };
 const REST_MS = 2450, LONG = 4500; // 技の間隔（ミリ秒）。LONG = 線を切らずに書き続けたときは、待たずに出す
 const launch = (k, near, far, R, { wait = 0, ...more } = {}) => { const front = flow * Math.max(...(more.path ?? [[pen.x]]).map(p => p[0] * flow)), [gx, gy] = aim(front, pen.y, near, far, R, more.a); live.push({ ...more, k, flow, t0: performance.now() + wait, x: pen.x, y: pen.y, gx, gy }); wake(); };
 const nextUp = () => take(board, members());
@@ -154,7 +156,6 @@ function fire(more) { // 構えた技を、書いた所から出す
 function step(at) {
   frame = 0;
   if (!g?.ready || !W) return;
-  if (!onBeat(at)) { frame = requestAnimationFrame(step); return; }
   if (before) { // 続けて重ければ、絵の細かさを下げる
     slow = at - before > 24 ? slow + 1 : Math.max(0, slow - 2);
     if (slow > 40 && stats.q > 0.6) { stats.q *= 0.75; slow = 0; }
@@ -191,7 +192,7 @@ function step(at) {
     stats.parts += g.count;
     g.flush(pal, v, low, cap);
   }
-  if (!frame && (live.length || path.length || (theme === 'ops' && writing && members().length))) frame = requestAnimationFrame(step); // appear() が先に予約していることがある。二重に回さない
+  if (!frame && (live.length || path.length || (theme === 'ops' && writing && members().length))) { frame = 1; onFrame(step); } // appear() が先に予約していることがある。二重に回さない
 }
 
 // ---------- 書いた線の形 ----------
@@ -249,7 +250,7 @@ export function clear() { // ペンが触れたとき
 export function stop() {
   clear();
   live = []; path = []; recent = []; steps = []; held = null; lastCast = -1e9; now = null; writing = false; pen = null;
-  cancelAnimationFrame(frame);
+  offFrame(step);
   frame = 0; stats.parts = 0;
   if (g?.ready && W) g.begin(W, H, stats.q);
 }
@@ -259,7 +260,7 @@ const icon = d => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 const VERBS = ['執筆中', '熟考中', '走り書き中', '清書中', 'ひらめき中', 'インク充填中'];
 const WORDS = [[3000, '爆書き！！'], [1000, '止まらない！'], [300, 'いい調子！'], [100, 'ノッてきた！'], [0, 'さあ書こう！']];
 const SPIN = [...'·✢✳✶✻✽'];
-let badge = '', verb = VERBS[0];
+let badge = '', hue = null, verb = VERBS[0];
 
 // いま効いている効果の印。同じ印は使い回し、新しく付いたものだけ弾ませる（index.html の #buffs i）
 function chips(list) {
@@ -276,7 +277,7 @@ function chips(list) {
 
 // run = ひと続きの書き込み（なければ null）、ready = 大きな演出が待っている、five = 5時間枠の使用率
 export function hud(run, ready, five, total, status) {
-  $('usage').dataset.fx = theme;
+  if ($('usage').dataset.fx !== theme) $('usage').dataset.fx = theme;
   $('charge').style.transform = `scaleX(${theme === 'off' ? 0 : ready ? 1 : total % CHARGE / CHARGE})`;
   $('charge').classList.toggle('ready', ready);
   let m = '', label = '', text = '', color = '', star = '';
@@ -299,7 +300,7 @@ export function hud(run, ready, five, total, status) {
     m = `<svg viewBox="0 0 24 24"><rect x="6" y="${20 - h}" width="12" height="${h}" fill="currentColor" stroke="none"/><path d="M9 3h6v4l3 2v12H6V9l3-2z"/></svg>`;
     label = 'インクの残り'; text = `${rest}%`;
   }
-  $('bar').style.setProperty('--fx', color);
+  if (color !== hue) $('bar').style.setProperty('--fx', hue = color); // 書き直すたびに、バー全体の様式が計算し直される
   if (m !== badge) $('hudMark').innerHTML = badge = m;
   $('hudMark').classList.toggle('top', !!star && perfect(star)); // 昇進も LV も最大の人
   put('hudLabel', label); put('hudLine', text);

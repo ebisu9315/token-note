@@ -1,4 +1,4 @@
-import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, renew, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onBeat } from './core.js';
+import { PAGE_W, PAGE_H, PENS, PAPERS, WINDOWS, FEEL, renew, widthOf, slack, steady, push, sharpen, newUsage, dayKey, roll, spend, drain, damage, hits, cut, shape, straighten, scribbled, seat, speed, parseBackup, onFrame } from './core.js';
 import { drawStroke, drawPage, under, box, isUnder } from './ink.js';
 import { tx, newId, pictures, imagesOf, sweep, jpeg } from './store.js';
 import { lasso } from './lasso.js';
@@ -41,6 +41,9 @@ let usage = newUsage();
 try { usage = { ...usage, ...renew(JSON.parse(localStorage.usage)) }; } catch {}
 try { grow.load(JSON.parse(localStorage.depot ?? 'null'), fx.squad().times); } catch { grow.load(null, fx.squad().times); }
 const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); localStorage.depot = JSON.stringify(grow.depot); } catch { toast('使用量を保存できませんでした'); } };
+// 書いている間は1画、1発ごとに変わる。そのたびに書き込まず、まとめて保存する。裏に回るときは leave() が必ず書く
+let owed = 0;
+const saveLater = () => { owed ||= setTimeout(() => { owed = 0; saveUsage(); fx.saveSquad(); }, 2000); };
 
 let book = null, page = null, dirtyAt = 0, saveTimer;
 const dirty = new Set(); // まだ保存していないページ。続けてめくりながら書くと、2枚以上になる
@@ -71,10 +74,12 @@ document.addEventListener('visibilitychange', () => document.hidden && leave());
 addEventListener('pagehide', leave);
 
 // ---------- 描画 ----------
-// 下から 紙 → 演出（fx.js）→ 書いた線 → 書きかけの先端。演出は必ず線の後ろになる
-const sheet = $('paper'), ink = $('ink'), tail = $('tail'), stage = $('stage');
+// 下から 紙 → 演出（fx.js）→ 書いた線 → 書きかけの線（nib）→ 投げ縄（tail）。演出は必ず線の後ろになる
+// 画面いっぱいの層は、1点描くだけでも全体が送り直されて電気を食う。書いている間は、ペンの近くだけの小さな nib に描き、ink へは画の終わりにまとめて移す
+const sheet = $('paper'), ink = $('ink'), wet = $('nib'), tail = $('tail'), stage = $('stage');
 const pctx = sheet.getContext('2d', { alpha: false });
 const ictx = ink.getContext('2d');
+const wctx = wet.getContext('2d');
 const tctx = tail.getContext('2d');
 let W = 0, H = 0, dpr = 1, rect;
 const view = { s: 1, x: 0, y: 0 };
@@ -306,6 +311,7 @@ function resized() {
   scroll.stop();
   W = rect.width; H = rect.height; dpr = devicePixelRatio || 1;
   fx.size(W, H); combo.size(W);
+  wet.width = wet.height = 1; // 次に書くとき、いまの細かさで作り直す
   for (const c of [sheet, ink, tail]) {
     c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
     c.style.width = `${W}px`; c.style.height = `${H}px`; // 待たせている間に絵が伸び縮みしないよう固定
@@ -373,7 +379,7 @@ function syncTools() {
   for (const id of ['rect', 'lasso']) $(id).setAttribute('aria-pressed', mode === id);
   $('size').replaceChildren(rub ? dot(tools.rub + 6, '#8b95a8') : bar(tools.pen, w, color));
   $('size').disabled = roping();
-  tail.classList.toggle('marker', mode === 'pen' && tools.pen === 'marker');
+  wet.classList.toggle('marker', mode === 'pen' && tools.pen === 'marker');
   $('finger').checked = finger;
   $('undo').disabled = !hist.undo.length;
   $('redo').disabled = !hist.redo.length;
@@ -513,19 +519,39 @@ const toPage = e => { const [x, y] = local(e); return [(x - view.x) / view.s, (y
 const pressure = e => (e.pointerType === 'pen' ? e.pressure : 0.5);
 const samples = e => { const c = e.getCoalescedEvents?.(); return c?.length ? c : [e]; };
 
-let tailBox = null;
+const NIB = 384, PILE = 48; // nib のふだんの一辺（CSS px）と、ink へ移さずにためておく点の数
+let nibBox = null, nibAt = [0, 0]; // 描いた範囲（ページ座標）と、nib の左上（画面の画素）
 function clearTail() {
-  if (tailBox) tctx.clearRect(...tailBox);
-  tailBox = null;
+  if (nibBox) wctx.clearRect(...nibBox);
+  nibBox = null;
+}
+function pile(far = 0) { // ためた区間を ink に移す。最後の点は次の点で形が変わるので残す。far = これより離れた点があるときだけ
+  const { pts } = cur, last = pts.length / 3 - 1;
+  let i = cur.inked;
+  if (far) { while (i < last && Math.max(Math.abs(pts[i * 3] - pts[last * 3]), Math.abs(pts[i * 3 + 1] - pts[last * 3 + 1])) < far) i++; if (i === last) return; }
+  drawStroke(ictx, cur, cur.inked, last - 1);
+  cur.inked = last;
+}
+function cover(b) { // b（ページ座標）が収まる所へ nib を動かす。画面の画素にそろえ、移したときに線がずれないようにする
+  const m = screen(), lo = [Math.floor(b[0] * m.s + m.x), Math.floor(b[1] * m.s + m.y)].map(v => Math.max(0, v)), hi = [Math.min(ink.width, Math.ceil(b[2] * m.s + m.x)), Math.min(ink.height, Math.ceil(b[3] * m.s + m.y))];
+  const size = [wet.width, wet.height], [w, h] = [0, 1].map(i => Math.max(Math.round(NIB * dpr), Math.ceil((hi[i] - lo[i]) * 1.5 / 256) * 256));
+  if (w * h < size[0] * size[1] / 2 || [0, 1].some(i => lo[i] < nibAt[i] || hi[i] > nibAt[i] + size[i])) {
+    if (w !== wet.width || h !== wet.height) { wet.width = w; wet.height = h; wet.style.width = `${w / dpr}px`; wet.style.height = `${h / dpr}px`; }
+    nibAt = [Math.round((lo[0] + hi[0] - w) / 2), Math.round((lo[1] + hi[1] - h) / 2)];
+    wet.style.transform = `translate(${nibAt[0] / dpr}px,${nibAt[1] / dpr}px)`;
+  }
+  place(wctx, { s: m.s, x: m.x - nibAt[0], y: m.y - nibAt[1] });
 }
 function drawTail(e) { // 確定前の先端と予測点。見かけの遅れを減らす
   clearTail();
-  const { pts, whole } = cur, n = pts.length, t = Array.from(whole ? pts : pts.slice(Math.max(0, n - 6))), from = whole ? 0 : t.length / 3 - 1;
+  if (!cur.whole) pile(NIB / 2 / view.s); // 長く引いた線は、nib を広げずに移す
+  const { pts, whole } = cur, n = pts.length, first = whole ? 0 : Math.max(0, cur.inked - 1), t = Array.from(pts.slice(first * 3)), from = whole ? 0 : cur.inked - first;
   t.push(...lag());
   if (!cur.fixed && !cur.line) for (const q of e.getPredictedEvents?.() ?? []) t.push(...toPage(q), pts[n - 1]);
-  drawStroke(tctx, { ...cur, pts: t }, from);
   const b = box({ ...cur, pts: t }), x = b[0] - 14, y = b[1] - 14;
-  tailBox = [x, y, b[2] + 14 - x, b[3] + 14 - y];
+  cover([x, y, b[2] + 14, b[3] + 14]);
+  drawStroke(wctx, { ...cur, pts: t }, from);
+  nibBox = [x, y, b[2] + 14 - x, b[3] + 14 - y];
 }
 
 const band = lasso({
@@ -539,6 +565,7 @@ const band = lasso({
   },
   tail(draw) {
     tctx.save(); tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, tail.width, tail.height); tctx.restore();
+    tail.hidden = !draw;
     if (draw) { place(tctx, screen()); draw(tctx); }
   },
   need: async list => { for (const [id, img] of await pictures({ strokes: list.filter(s => !pics.has(s.img)) })) pics.set(id, img); },
@@ -558,8 +585,8 @@ function startStroke(e) {
   stage.setPointerCapture(e.pointerId);
   if (mode === 'eraser') { cur = { ...base, kind: 'erase' }; return erase(e); }
   const pen = tools.pen, { color, w, smooth, press, sharp } = kit();
-  // aim = 手ぶれ補正の状態、raw = 補正する前の点（ぐちゃぐちゃ消しの判定用）、whole = 書き終わるまで先端の層にだけ描く、line = 始点と終点だけの直線、far = 始点からいちばん離れた長さ、still = 止まっているかを見る点
-  cur = { ...base, kind: 'ink', pen, color, ...(w !== 1 && { w }), soft: slack(smooth) / view.s, press, sharp, aim: { x, y, rx: x, ry: y }, raw: [x, y, 0], pts: [x, y, push(pressure(e), press)], whole: pen === 'marker' || pen === 'tape', line: pen === 'tape', far: 0, still: [x, y] };
+  // aim = 手ぶれ補正の状態、raw = 補正する前の点（ぐちゃぐちゃ消しの判定用）、whole = 書き終わるまで先端の層にだけ描く、line = 始点と終点だけの直線、far = 始点からいちばん離れた長さ、inked = ink に移した区間の数、still = 止まっているかを見る点
+  cur = { ...base, kind: 'ink', pen, color, ...(w !== 1 && { w }), soft: slack(smooth) / view.s, press, sharp, aim: { x, y, rx: x, ry: y }, raw: [x, y, 0], pts: [x, y, push(pressure(e), press)], whole: pen === 'marker' || pen === 'tape', line: pen === 'tape', inked: 0, far: 0, still: [x, y] };
   run.strokes++;
   fx.down(x, y);
   charge(1); // 点を打つだけでも少し減る
@@ -585,7 +612,7 @@ function strike(kind, k) {
 function land(n, kind, i, k) { // 連撃の1発ぶん
   const c = consume(() => drain(usage, 'skill', n, Date.now()), k ? grow.edge(grow.RAIDS[grow.depot.op?.id], isArts(k.op)) : 1);
   for (const b of [...bars, foe]) b.at = 0; // 次の一撃を待たずに体力へ出す
-  saveUsage();
+  saveLater();
   combo.hit(c, kind, i > 0);
   if (i) return;
   if (kind === 'grand' && !still.matches) for (const b of [...bars, foe]) b.box.animate({ transform: ['none', 'translateX(-6px)', 'translateX(5px)', 'translateX(-3px)', 'none'] }, 260);
@@ -611,7 +638,7 @@ function add(x, y, p) {
   const { pts } = cur, n = pts.length;
   pts.push(x, y, p);
   charge(Math.hypot(x - pts[n - 3], y - pts[n - 2]));
-  if (!cur.whole) drawStroke(ictx, cur, n / 3 - 1, n / 3 - 1);
+  if (!cur.whole && n / 3 - cur.inked >= PILE) pile();
 }
 // 手ぶれ補正で遅れている、線の先からペンまでの残り
 const lag = () => { const { pts, aim } = cur, n = pts.length; return cur.line || cur.fixed || Math.hypot(aim.rx - pts[n - 3], aim.ry - pts[n - 2]) * view.s < 0.7 ? [] : [aim.rx, aim.ry, pts[n - 1]]; };
@@ -692,11 +719,11 @@ function finish(discard = false) {
     } else if (c.whole || c.sharp) swap([...page.strokes, s]);
     else {
       page.strokes.push(s);
-      drawStroke(ictx, s, s.pts.length / 3 - 1);
+      drawStroke(ictx, s, c.inked);
       if (!leaf.stale) { const g = leaf.base.getContext('2d'); place(g, { s: BASE, x: 0, y: 0 }); drawStroke(g, s); }
     }
   }
-  saveUsage(); fx.saveSquad(); changed(); syncTools();
+  saveLater(); changed(); syncTools();
 }
 
 // ---------- 手のひら ----------
@@ -1320,19 +1347,17 @@ function sink(b, next, now) { // バーを next（0〜1）まで動かす
   b.Life.style.transform = b.Edge.style.transform = to;
   clearTimeout(b.timer);
   if (was === null || next > was) drain(); else b.timer = setTimeout(drain, 500);
-  if ((was === null || next < was) && !still.matches) { b.lit = performance.now(); b.fade = was === null ? 900 : 260; glowing ||= requestAnimationFrame(glow); }
+  if ((was === null || next < was) && !still.matches) { b.lit = performance.now(); b.fade = was === null ? 900 : 260; onFrame(glow); }
 }
 // 赤の端の光を消していく。CSS の動きにすると、速い画面では合成が毎秒120回走って電池を食うので、演出と同じコマで進める
-let glowing = 0;
 function glow(at) {
-  glowing = 0;
-  let on = !onBeat(at);
-  if (!on) for (const b of [...bars, foe]) {
+  let on = false;
+  for (const b of [...bars, foe]) {
     const left = Math.max(0, Math.min(1, 1 - (at - b.lit) / b.fade));
     if (b.glow !== left) b.Edge.style.opacity = b.glow = left;
     on ||= left > 0;
   }
-  if (on) glowing = requestAnimationFrame(glow);
+  if (on) onFrame(glow);
 }
 // コンボの数字の置き場所。右端と上端で持つ（桁は左へ増える）
 let spot = null, spotAt = 0;

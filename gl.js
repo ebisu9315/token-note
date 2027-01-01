@@ -126,19 +126,25 @@ out vec2 uv; void main(){ uv=vec2(gl_VertexID&1,gl_VertexID>>1); gl_Position=vec
 const DOWN = `#version 300 es
 precision highp float; in vec2 uv; uniform sampler2D F; out vec4 o;
 void main(){ vec2 d=1./vec2(textureSize(F,0)); vec4 s=vec4(0); for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=texture(F,uv+(vec2(x,y)*2.-3.)*d); o=s/16.; }`;
+// にじみは広くぼけているので、縮めた絵の細かさで一度だけ混ぜておく。画素ごとに混ぜると、演出の電気の半分をここで使う
+const GLOW = `#version 300 es
+precision highp float; in vec2 uv; uniform sampler2D G; out vec4 o;
+vec4 blur(float l){ vec2 d=exp2(l)*.09375/vec2(textureSize(G,0)); l-=3.; return (textureLod(G,uv+d*vec2(1,.4),l)+textureLod(G,uv+d*vec2(-.4,1),l)+textureLod(G,uv+d*vec2(-1,-.4),l)+textureLod(G,uv+d*vec2(.4,-1),l))*.25; }
+void main(){ o=blur(4.5)*.6+blur(6.)*.7; }`;
 // 強さ → 配色。線の近くほど紙を明るく保つ（読みやすさの下限を必ず守る）
 const COMP = `#version 300 es
-precision highp float; in vec2 uv; uniform sampler2D F, M, G; uniform vec3 pal[7]; uniform float cap; uniform vec3 floor_, pen; uniform vec4 view; uniform vec2 size; uniform float tall; out vec4 o;
+precision highp float; in vec2 uv; uniform sampler2D F, M, G, L; uniform vec3 pal[7]; uniform float cap; uniform vec3 floor_, pen; uniform vec4 view; uniform vec2 size; uniform float tall; out vec4 o;
 const vec3 LUM=vec3(.2126,.7152,.0722);
-vec4 blur(float l){ vec2 d=exp2(l)*.75/vec2(textureSize(F,0)); l-=3.; return (textureLod(G,uv+d*vec2(1,.4),l)+textureLod(G,uv+d*vec2(-.4,1),l)+textureLod(G,uv+d*vec2(-1,-.4),l)+textureLod(G,uv+d*vec2(.4,-1),l))*.25; }
+vec4 near(){ vec2 d=6./vec2(textureSize(F,0)); return (textureLod(G,uv+d*vec2(1,.4),0.)+textureLod(G,uv+d*vec2(-.4,1),0.)+textureLod(G,uv+d*vec2(-1,-.4),0.)+textureLod(G,uv+d*vec2(.4,-1),0.))*.25; }
 void over(inout vec4 a,vec3 c,float k){ a=vec4(c*k+a.rgb*(1.-k),k+a.a*(1.-k)); }
 void ramp(inout vec4 a,float e,float near,float g,vec3 c0,vec3 c1,vec3 c2){
   c0=mix(c1,c0,clamp(abs(e-near)*7.,0.,1.)); // 濃いふちは輪郭のはっきりした所だけ。ぼけた光に付けると濁る
   over(a,mix(c1,c2,.35),(1.-exp(-g*1.6))*.38);
   vec3 c=mix(c0,c1,smoothstep(.1,.5,e)); c=mix(c,c2,smoothstep(.55,1.1,e)); c=mix(c,vec3(1),smoothstep(1.45,2.5,e)); over(a,c,1.-exp(-e*(.7+e*3.8))); } // 弱い光ほど透ける。全面を同じ濃さで塗ると、紙に貼ったシールに見える
 void main(){
-  vec4 E=textureLod(F,uv,0.)*cap,b3=blur(3.),g=(b3*.4+blur(4.5)*.6+blur(6.)*.7)*cap; vec4 a=vec4(0); b3*=cap;
-  if(dot(E+g,vec4(1))<.004) discard;
+  vec4 E=textureLod(F,uv,0.)*cap,g=textureLod(L,uv,0.)*cap,a=vec4(0);
+  if(dot(E+g,vec4(1))<5e-4) discard; // 何もない所は、ここで終える
+  vec4 b3=near()*cap; g+=b3*.4; if(dot(E+g,vec4(1))<.004) discard;
   vec2 p=(vec2(uv.x,1.-uv.y)*size-view.yz)/view.x/vec2(view.w,tall); // 書いた場所の地図（ページ座標）
   float ink=0.; for(int i=0;i<4;i++) ink+=texture(M,p+vec2(float(i&1)-.5,float(i>>1)-.5)*vec2(.018,.013)).r; ink=max(clamp(ink*.45,0.,1.),smoothstep(120.,45.,distance(vec2(uv.x,1.-uv.y)*size,pen.xy))*pen.z);
   float f=mix(floor_.x,floor_.y,ink);
@@ -183,7 +189,7 @@ export function painter(canvas, image) {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl) return null;
   const data = new Float32Array(MAX * STRIDE);
-  let count = 0, sprite, comp, warp, vbo, tex, noiseTex, maskTex, fbo, ftex, gbo, gtex, down, half, box = [1e9, 1e9, -1e9, -1e9], fw = 0, fh = 0, ready = false, fresh = true, rips = [];
+  let count = 0, sprite, comp, warp, vbo, tex, noiseTex, maskTex, fbo, ftex, gbo, gtex, lbo, ltex, down, glow, half, box = [1e9, 1e9, -1e9, -1e9], fw = 0, fh = 0, ready = false, fresh = true, rips = [];
   const program = (v, f) => {
     const p = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); }
@@ -195,7 +201,7 @@ export function painter(canvas, image) {
   const filter = (t, min, mag, wrap) => { gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, min); gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, mag); gl.texParameteri(t, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(t, gl.TEXTURE_WRAP_T, wrap); };
   function init() {
     half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-    sprite = program(VS, FS); comp = program(QUAD, COMP); down = program(QUAD, DOWN); warp = program(QUAD, WARP);
+    sprite = program(VS, FS); comp = program(QUAD, COMP); down = program(QUAD, DOWN); glow = program(QUAD, GLOW); warp = program(QUAD, WARP);
     vbo = gl.createVertexArray(); gl.bindVertexArray(vbo);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
     for (let i = 0; i < 4; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, STRIDE * 4, i * 16); gl.vertexAttribDivisor(i, 1); }
@@ -211,18 +217,18 @@ export function painter(canvas, image) {
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY); filter(gl.TEXTURE_2D_ARRAY, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE);
     noiseTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, noiseTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise()); gl.generateMipmap(gl.TEXTURE_2D); filter(gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.REPEAT);
     maskTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, maskTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); filter(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE);
-    fbo = gl.createFramebuffer(); gbo = gl.createFramebuffer(); ftex = gtex = null; fw = fh = 0; gl.enable(gl.BLEND); ready = fresh = true;
+    fbo = gl.createFramebuffer(); gbo = gl.createFramebuffer(); lbo = gl.createFramebuffer(); ftex = gtex = ltex = null; fw = fh = 0; gl.enable(gl.BLEND); ready = fresh = true;
   }
   function target(w, h) {
     if (w === fw && h === fh) return;
-    if (ftex) { gl.deleteTexture(ftex); gl.deleteTexture(gtex); }
+    if (ftex) { gl.deleteTexture(ftex); gl.deleteTexture(gtex); gl.deleteTexture(ltex); }
     fw = w; fh = h;
     const make = (buf, w, h, levels, min) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, levels, half ? gl.RGBA16F : gl.RGBA8, w, h); filter(gl.TEXTURE_2D, min, gl.LINEAR, gl.CLAMP_TO_EDGE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, buf); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
       return t;
     };
-    ftex = make(fbo, w, h, 1, gl.LINEAR); gtex = make(gbo, Math.ceil(w / 8), Math.ceil(h / 8), 4, gl.LINEAR_MIPMAP_LINEAR);
+    ftex = make(fbo, w, h, 1, gl.LINEAR); gtex = make(gbo, Math.ceil(w / 8), Math.ceil(h / 8), 4, gl.LINEAR_MIPMAP_LINEAR); ltex = make(lbo, Math.ceil(w / 8), Math.ceil(h / 8), 1, gl.LINEAR);
   }
   // 描く所だけを囲む。x0..y1 は CSS px
   function clip(x0, y0, x1, y1, k, h) { const X = Math.max(0, Math.floor(x0 * k)), Y = Math.max(0, Math.floor((h - y1) * k)); gl.scissor(X, Y, Math.max(0, Math.ceil(x1 * k) - X), Math.max(0, Math.ceil((h - y0) * k) - Y)); }
@@ -267,15 +273,16 @@ export function painter(canvas, image) {
       }
       if (!count) return;
       target(W, H);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, W, H); const WIPE = PAD + 32 / q; clip(B[0] - WIPE, B[1] - WIPE, B[2] + WIPE, B[3] + WIPE, q, this.h); gl.clear(gl.COLOR_BUFFER_BIT); gl.blendFunc(gl.ONE, gl.ONE); // 消すのは使う範囲より広く。縮小のとき隣の画素も読むので、ふちに前の演出の光が残る
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, W, H); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); clip(B[0], B[1], B[2], B[3], q, this.h); gl.blendFunc(gl.ONE, gl.ONE); // 全体を消すと、iPad のGPUは前の中身を読み直さずに済む。一部だけ消すより軽く、前の光も残らない
       gl.useProgram(sprite.p); gl.uniform2f(sprite.u.res, this.w, this.h); gl.uniform1i(sprite.u.T, 0); gl.uniform1i(sprite.u.N, 1);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, noiseTex); gl.activeTexture(gl.TEXTURE0);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count * STRIDE); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
       gl.useProgram(down.p); gl.bindFramebuffer(gl.FRAMEBUFFER, gbo); gl.viewport(0, 0, Math.ceil(W / 8), Math.ceil(H / 8)); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST);
-      clip(B[0] - PAD, B[1] - PAD, B[2] + PAD, B[3] + PAD, q / 8, this.h); gl.bindTexture(gl.TEXTURE_2D, ftex); gl.uniform1i(down.u.F, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      clip(B[0] - 16 / q, B[1] - 16 / q, B[2] + 16 / q, B[3] + 16 / q, q / 8, this.h); gl.bindTexture(gl.TEXTURE_2D, ftex); gl.uniform1i(down.u.F, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.bindTexture(gl.TEXTURE_2D, gtex); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, gtex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ftex);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); clip(B[0] - PAD, B[1] - PAD, B[2] + PAD, B[3] + PAD, q, this.h); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(comp.p); gl.uniform1i(comp.u.G, 2);
+      gl.useProgram(glow.p); gl.bindFramebuffer(gl.FRAMEBUFFER, lbo); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); clip(B[0] - PAD, B[1] - PAD, B[2] + PAD, B[3] + PAD, q / 8, this.h); gl.uniform1i(glow.u.G, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, gtex); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, ltex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ftex);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); clip(B[0] - PAD, B[1] - PAD, B[2] + PAD, B[3] + PAD, q, this.h); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(comp.p); gl.uniform1i(comp.u.G, 2); gl.uniform1i(comp.u.L, 3);
       gl.uniform1i(comp.u.F, 0); gl.uniform1i(comp.u.M, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex); gl.activeTexture(gl.TEXTURE0);
       gl.uniform3fv(comp.u.pal, colors); gl.uniform1f(comp.u.cap, cap); gl.uniform3f(comp.u.floor_, low[0], low[1], low[2] ?? 0); gl.uniform3f(comp.u.pen, low[3] ?? 0, low[4] ?? 0, low[5] ?? 0); gl.uniform4f(comp.u.view, view[0], view[1], view[2], view[3]); gl.uniform2f(comp.u.size, this.w, this.h); gl.uniform1f(comp.u.tall, view[4]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

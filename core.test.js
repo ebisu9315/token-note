@@ -1,7 +1,7 @@
 // 実行: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newUsage, renew, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf } from './core.js';
+import { newUsage, renew, spend, drain, damage, roll, hits, cut, inside, shape, straighten, scribbled, parseBackup, WINDOWS, resample, heading, flowOf, pace, seat, rubber, unrubber, coast, speed, steady, slack, push, sharpen, widthOf, onFrame, offFrame } from './core.js';
 
 const T0 = new Date(2026, 0, 5, 10).getTime();
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -182,6 +182,20 @@ test('技のダメージ: 大技 > 全画面 > ほか。書いた線の長さは
 test('演出は60Hzなら毎コマ、120Hzなら1つおき。同じコマの呼び出しはそろう', () => {
   const count = hz => { const p = pace(); let n = 0; for (let i = 0; i < hz; i++) { const at = i * 1000 / hz, a = p(at); assert.equal(p(at), a); n += a; } return n; };
   assert.equal(count(60), 60); assert.equal(count(120), 60);
+});
+
+test('描画は1つの流れにまとまり、120Hzの画面でも毎秒60回。頼まれなければ止まる', async () => {
+  const old = globalThis.requestAnimationFrame; let now = performance.now(), asked = [], a = 0, b = 0;
+  globalThis.requestAnimationFrame = f => asked.push(f);
+  const sleep = ms => new Promise(r => setTimeout(r, ms)), frame = async () => { now += 1000 / 120; await sleep(Math.max(0, now - performance.now())); const list = asked; asked = []; for (const f of list) f(now); };
+  let due = true; const A = () => { a++; if (due) onFrame(A); }, B = () => { b++; if (due) onFrame(B); };
+  onFrame(A); onFrame(A); onFrame(B);
+  assert.equal(asked.length, 1, '予約は1つ');
+  for (let i = 0; i < 24; i++) await frame();
+  assert.ok(a >= 6 && a <= 13, `120Hzで24コマ → ${a}回`); assert.equal(a, b);
+  due = false; for (let i = 0; i < 6; i++) await frame();
+  assert.equal(asked.length, 0); onFrame(A); offFrame(A); const n = a; for (let i = 0; i < 4; i++) await frame(); assert.equal(a, n, '取り消せる');
+  globalThis.requestAnimationFrame = old;
 });
 
 test('コンボの数字は、邪魔なときだけ、空いた所へ動く', () => {

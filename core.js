@@ -344,4 +344,23 @@ export function heading(P, tiny) {
 
 // 演出を描くコマかどうか。画面が毎秒120回でも描くのは60回までにして、電池を守る。同じコマに呼んだ側は、そろって描くか休む
 export const pace = () => { let last = -1e9; return at => { if (at !== last && at - last < 11) return false; last = at; return true; }; };
-export const onBeat = pace();
+const tick = pace(), due = new Set();
+let beat = 0, fast = false, drawn = 0; // fast = 毎秒60回より速い画面
+function run(at) {
+  beat = 0;
+  if (!tick(at)) fast = true;
+  else {
+    drawn = at;
+    const list = [...due];
+    due.clear();
+    for (const f of list) f(at);
+  }
+  if (due.size) ask();
+}
+function ask() { // 速い画面では、描かないコマのために起こされないよう、次に描くコマの手前まで眠る
+  const nap = fast && drawn + 9 - performance.now();
+  beat ||= nap > 1 ? setTimeout(() => requestAnimationFrame(run), nap) : requestAnimationFrame(run);
+}
+// 次に描くコマで f を1回呼ぶ。演出も数字も同じコマにまとめる
+export const onFrame = f => { due.add(f); ask(); };
+export const offFrame = f => due.delete(f);

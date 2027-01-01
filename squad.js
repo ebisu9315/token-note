@@ -1,7 +1,7 @@
 // 編成画面。並びと操作は本家の編成画面とオペレーター選択画面に合わせ、絵は自前で描く。
 import { OPERATORS, JOBS, SLOTS, assign } from './ops.js';
 import { length, peak } from './scenes.js';
-import { damage } from './core.js';
+import { damage, onFrame, offFrame } from './core.js';
 import { EFFECTS, explain, describeTalent, reach, tags, forecast, share, isArts } from './effects.js';
 import { rank, full, perfect, progress, topRank } from './growth.js';
 import * as fx from './fx.js';
@@ -93,7 +93,7 @@ function outlook(list, skill) {
 function showMain() {
   const s = fx.squad();
   pick = null;
-  cancelAnimationFrame(raf);
+  offFrame(preview);
   $('sqMain').hidden = false; $('sqPick').hidden = true;
   say(...Object.entries(outlook(roster(), s.skill)).map(x => x.join(' ')));
   $('slots').replaceChildren(...roster().map((op, i) => {
@@ -116,7 +116,7 @@ function rename() {
 }
 
 // ---------- オペレーター選択 ----------
-let raf = 0, demo = null, demoAt = 0, turn = 0; // turn = 見本で最後に出した技
+let demo = null, demoAt = 0, turn = 0; // turn = 見本で最後に出した技
 // カードは1枚描くのが重い（54枚まとめてだと画面が固まる）。見える所に来たものだけを、1コマに1枚ずつ描き、出番が変わるまで使い回す
 const arts = new Map();
 export function wall(root) { // 人事の一覧でも使う
@@ -162,8 +162,8 @@ function showPick(slot) {
   only('');
   sync(true);
   $('pickList').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
-  cancelAnimationFrame(raf);
-  raf = requestAnimationFrame(preview);
+  offFrame(preview);
+  onFrame(preview);
 }
 function tap(id) {
   const on = pick.chosen.includes(id), moved = pick.focus !== id;
@@ -230,7 +230,7 @@ function preview(at) { // 選んでいる人の演出を流し続ける
   if (t < length(demo)) fx.still(c, demo, t, 0, 0, w, h, 640);
   for (let i = 0; i < OPERATORS[demo.op].skills.length; i++) skills[i].classList.toggle('on', i === demo.skill);
   $('pickForm').textContent = `${OPERATORS[demo.op].skills[demo.skill][0]}　型${demo.form + 1}`;
-  raf = requestAnimationFrame(preview);
+  onFrame(preview);
 }
 
 // ---------- 開く・閉じる ----------
@@ -245,7 +245,7 @@ export function refresh() { // 人事で育てたあと
 export async function openSquad(done) {
   await fx.ready;
   const dialog = $('squad');
-  dialog.onclose = () => { cancelAnimationFrame(raf); done(); };
+  dialog.onclose = () => { offFrame(preview); done(); };
   dialog.showModal();
   showMain();
 }

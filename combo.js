@@ -1,6 +1,6 @@
 // コンボの数字（index.html の #combo）。速く書いても遅れないよう、書いた分も技のダメージもその場で足す。待たせない、ためない。
 // 文字は、色が変わったときに一度だけ絵にしておく。毎コマは貼るだけなので、書く線がかくつかない
-import { onBeat } from './core.js';
+import { onFrame, offFrame } from './core.js';
 
 const box = document.getElementById('combo'), c = box.getContext('2d');
 const still = matchMedia('(prefers-reduced-motion:reduce)');
@@ -108,12 +108,12 @@ function spark(w, n, force) { // 技なら中心から四方へ、書いた分�
     bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rnd(0.35, 0.8), r: rnd(1.4, force ? 4 : 2.4), col: Math.random() < 0.65 ? 1 : 0 });
   }
 }
-const wake = () => { if (!frame && !box.hidden) { before = 0; frame = requestAnimationFrame(step); } };
+const wake = () => { if (!frame && !box.hidden) { before = 0; frame = 1; onFrame(step); } };
 export const width = () => (places.length ? -Math.min(...layout()) * big : 0) * unit;
 export const above = () => (TOP - 14) * unit; // 上のほうの、赤いダメージが一瞬だけ出る高さ
 export const height = () => (TOP + (cap + 30) * 1.25) * unit; // いちばん大きくなったときの高さ
 
-function step(at) { frame = 0; if (!art[0] || box.hidden) return; if (onBeat(at)) draw(at); else frame = requestAnimationFrame(step); }
+function step(at) { frame = 0; if (!art[0] || box.hidden) return; draw(at); }
 function draw(at) {
   const dt = before ? Math.max(0.001, Math.min(0.05, (at - before) / 1000)) : 0.016; before = at; // 同じ時刻のコマが続くことがある。0 で割らない
   let busy = !!next;
@@ -187,7 +187,7 @@ function draw(at) {
   if (label) { c.globalAlpha = label; line('COMBO', 4, -cap - 18, 0.27, 7); }
   for (const p of pops) damage(p);
   c.globalAlpha = 1;
-  if (busy || pops.length || label < 1 || bits.length || wave) frame = requestAnimationFrame(step); // 動きがなければ休む
+  if (busy || pops.length || label < 1 || bits.length || wave) { frame = 1; onFrame(step); } // 動きがなければ休む
 }
 // 光の筋と残像。残像は、その瞬間の絵を写して広げる
 function burst(z) {
@@ -250,5 +250,5 @@ Promise.all(['Combo', 'Hit'].map(f => document.fonts.load(`${EM}px ${f}`))).catc
   places = [1, 2, 3, 4].map(pos => ({ pos: pos + 0.5, speed: 0, pop: 1, in: 1 })); goal = 9999; punch = 0.3; pop(1234567890, 'small');
   burst(1); spark(200, 4, 200); draw(performance.now());
   c.getImageData(0, 0, 1, 1); // ここで描き切らせる
-  reset(was); cancelAnimationFrame(frame); frame = 0;
+  reset(was); offFrame(step); frame = 0;
 });
