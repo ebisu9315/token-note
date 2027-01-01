@@ -109,7 +109,7 @@ function raise(to) {
   const jump = (name, v) => el('button', { className: 'line', textContent: name, disabled: full(op), onclick: () => raise(v) });
   const next = nextCost(op), star = fx.squad().skill[op];
   const body = el('div', { id: 'stDo' },
-    el('div', {}, el('h2', {}, o.name, el('small', { textContent: `${o.en}　${'★'.repeat(o.star)}　${o.job}・${isArts(op) ? '術' : '物理'}` })), ...(perfect(op) ? [el('span', { className: 'crest', innerHTML: `${svg(CREST)}育成完了。昇進・LVともに最大` })] : [])),
+    el('div', {}, el('h2', {}, o.name, el('small', { textContent: `${'★'.repeat(o.star)}　${o.job}・${isArts(op) ? '術' : '物理'}` })), ...(perfect(op) ? [el('span', { className: 'crest', innerHTML: `${svg(CREST)}育成完了。昇進・LVともに最大` })] : [])),
     el('div', { className: 'box' }, el('div', { id: 'stLv' }, el('small', { textContent: `${r.e ? `昇進${r.e}` : '未昇進'}　LV` }), big, el('small', { textContent: `/ ${max}` }), slide), el('div', { className: 'exp' }, Object.assign(el('i'), { style: `width:${pct(progress(op))}` })),
       el('div', { className: 'row' }, table), ...(perfect(op) ? [] : [el('div', { className: 'row' }, cost), el('div', { className: 'row' }, el('span', {}, jump('+1', r.lv + 1), ' ', jump('持っている分', most), ' ', jump('上限', max)), go)])),
     ...(next ? [el('div', { className: 'box gold' }, el('h3', { textContent: `昇進${r.e + 1}　LVの上限が ${CAPS[o.star][r.e + 1]} に、素質が強く${r.e ? '、スキルのたまりが20%早く' : ''}なります` }), need(next, redo),
@@ -128,7 +128,7 @@ function raise(to) {
 function ceremony(op) { // 昇進の演出。大技と同じカットインを、この画面の上で流す
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   const o = OPERATORS[op], { e } = rank(op);
-  cutin.run($('stCut'), { title: `昇進${e}`, en: o.en, tag: `ELITE ${e}　${o.name}`, talk: `「${o.skills.at(-1)[1]}」`, icon: o.icon, pal: o.pal, job: o.job, hero: fx.portrait(fx.cast(op, o.skills.length - 1)), rank: e, top: e === topRank(op), at: 1.7, low: false, flow: 1 }, () => {});
+  cutin.run($('stCut'), { title: `昇進${e}`, sub: o.name, tag: `ELITE ${e}`, talk: `「${o.skills.at(-1)[1]}」`, icon: o.icon, pal: o.pal, job: o.job, hero: fx.portrait(fx.cast(op, o.skills.length - 1)), rank: e, top: e === topRank(op), at: 1.7, low: false, flow: 1 }, () => {});
 }
 
 // ---------- 作戦 ----------

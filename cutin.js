@@ -65,10 +65,10 @@ function band(c, W, H, f, t) { // 帯の中身。原点は帯の中心、傾き�
   let g = c.createRadialGradient(X(L * 0.42), 0, 0, X(L * 0.42), 0, L * 0.75);
   g.addColorStop(0, `${main}c0`); g.addColorStop(0.5, `${dark}b0`); g.addColorStop(1, `${dark}00`);
   c.fillStyle = g; c.fillRect(-L, -hh / 2, L * 2, hh);
-  // 大きな欧文。線だけで、ゆっくり逆へ流れる
-  c.font = `italic 900 ${h * 1.22}px ${EN}`; c.textAlign = flow > 0 ? 'right' : 'left'; c.textBaseline = 'middle';
+  // 大きな名前。線だけで、ゆっくり逆へ流れる
+  c.font = `italic 900 ${f.bigSize}px ${EN}`; c.textAlign = flow > 0 ? 'right' : 'left'; c.textBaseline = 'middle';
   const ex = X(L * 0.93 - t * 46 * u);
-  c.globalAlpha = 0.16; c.fillStyle = light; c.fillText(f.en, ex, h * 0.05); c.globalAlpha = 0.5; c.lineWidth = 1.4; c.strokeStyle = light; c.strokeText(f.en, ex + 10 * u, h * 0.05 + 7 * u); c.globalAlpha = 1;
+  c.globalAlpha = 0.16; c.fillStyle = light; c.fillText(f.sub, ex, h * 0.05); c.globalAlpha = 0.5; c.lineWidth = 1.4; c.strokeStyle = light; c.strokeText(f.sub, ex + 10 * u, h * 0.05 + 7 * u); c.globalAlpha = 1;
   if (f.hero) { // その人の技の絵
     const w = h * 3, z = 1.16 - 0.14 * out(t / f.at), k = out((t - 0.1) / 0.2);
     c.globalCompositeOperation = 'screen'; c.globalAlpha = k;
@@ -115,12 +115,12 @@ function band(c, W, H, f, t) { // 帯の中身。原点は帯の中心、傾き�
     }
     x += w;
   }
-  // 名前の上: 札と欧文
+  // 名前の上: 札と名前
   const a = hard((t - 0.2) / 0.16), y1 = base - size * 1.16, tw = (c.font = `800 ${15 * u}px ${EN}`, c.measureText(f.tag).width) + 20 * u;
   c.save(); c.globalAlpha = a; c.translate(X(-60 * u * (1 - a)), 0);
   slab(c, left + 4 * u, left + 4 * u + tw, y1, 22 * u, light, 0.2); c.fillStyle = DARK; c.textBaseline = 'middle'; c.fillText(f.tag, left + 14 * u, y1 + 1);
-  c.font = `italic 700 ${19 * u}px ${EN}`; c.fillStyle = '#fff'; if ('letterSpacing' in c) c.letterSpacing = `${5 * u}px`; c.fillText(f.en, left + tw + 20 * u, y1 + 1); if ('letterSpacing' in c) c.letterSpacing = '0px';
-  for (let i = 0; i < f.rank; i++) { const px = left + tw + 34 * u + f.enW + i * 20 * u; c.beginPath(); c.moveTo(px - 8 * u, y1 - 4 * u); c.lineTo(px, y1 + 5 * u); c.lineTo(px + 8 * u, y1 - 4 * u); c.lineWidth = 3 * u; c.strokeStyle = light; c.stroke(); } // 昇進の羽
+  c.font = `italic 700 ${19 * u}px ${EN}`; c.fillStyle = '#fff'; if ('letterSpacing' in c) c.letterSpacing = `${5 * u}px`; c.fillText(f.sub, left + tw + 20 * u, y1 + 1); if ('letterSpacing' in c) c.letterSpacing = '0px';
+  for (let i = 0; i < f.rank; i++) { const px = left + tw + 34 * u + f.subW + i * 20 * u; c.beginPath(); c.moveTo(px - 8 * u, y1 - 4 * u); c.lineTo(px, y1 + 5 * u); c.lineTo(px + 8 * u, y1 - 4 * u); c.lineWidth = 3 * u; c.strokeStyle = light; c.stroke(); } // 昇進の羽
   c.restore();
   // 名前の下: 線とセリフ
   const b = hard((t - 0.26) / 0.22), y2 = base + size * 0.3;
@@ -135,11 +135,13 @@ export function layout(c, W, H, f) {
   c.font = `italic 900 100px ${JP}`;
   const size = min(h * 0.47, 100 * room / (c.measureText(f.title).width * 1.02));
   c.font = `italic 700 ${19 * u}px ${EN}`;
-  const enW = c.measureText(f.en).width + f.en.length * 5 * u;
+  const subW = c.measureText(f.sub).width + f.sub.length * 5 * u;
+  c.font = `italic 900 100px ${EN}`;
+  const bigSize = Math.max(h * 0.5, min(h * 1.22, 100 * L * 1.8 / c.measureText(f.sub).width));
   c.font = `600 100px ${JP}`;
   const talkSize = min(20 * u, 100 * room / (c.measureText(f.talk || 'あ').width || 1));
   const cy = f.low ? H - h * 0.72 - 42 : clamp(H * 0.5, 120 + h * 0.8, H - h);
-  return Object.assign(f, { W, H, u, h, L, cy, style: STYLE[f.job] ?? 'blade', size, enW, talkSize, text, mark });
+  return Object.assign(f, { W, H, u, h, L, cy, style: STYLE[f.job] ?? 'blade', size, subW, bigSize, talkSize, text, mark });
 }
 // 1コマ。t = 始まってからの秒
 export function draw(c, f, t) {

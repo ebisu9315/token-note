@@ -1287,7 +1287,7 @@ function over(won, quit) { // 倒した（won = 結果）、時間切れ、ま�
   saveUsage();
   if (!won) return soon(() => { toast(quit ? '撤退しました' : `時間切れです。${$('raidName').textContent} は去りました。素材はもらえません`); return 2500; });
   const { raid: r, sec, first, got } = won, time = `${Math.floor(sec / 60)}分${sec % 60}秒`;
-  soon(() => (fx.announce({ title: '作戦完了', en: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandLow()) ? 2100 : 1));
+  soon(() => (fx.announce({ title: '作戦完了', sub: 'MISSION ACCOMPLISHED', tag: `${r.id}　${r.name}`, talk: `${r.boss} を ${time} で撃破${grow.depot.clears[r.id][1] === sec && !first ? '　最短記録' : ''}`, icon: FOE[r.kind], pal: ['#3a1a06', '#d9731a', '#ffd98a'], top: true }, bandLow()) ? 2100 : 1));
   soon(() => loot(first ? `${r.id} 初回の報酬つき` : `${r.id} の報酬`, got));
 }
 // 体力バーが消えるとき。倒した = 光って砕け散る。時間切れ = 残った体力が灰になり、右へ流れて消える

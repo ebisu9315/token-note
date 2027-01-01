@@ -329,10 +329,10 @@ export function play(kind, info, low) {
     live = [];
     pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 };
     appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が砕ける瞬間に、技が当たる
-    if (!calm.matches) { show({ title: over ? '理性 枯渇' : o.skills[k.skill][0], tag: over ? `${info.name}制限 到達` : `SKILL ${k.skill}`, talk: `「${over ? o.limit : o.skills[k.skill][1]}」`, en: o.en, icon: o.icon, pal: o.pal, job: o.job, hero: portrait(k), rank: rank(op).e, top: perfect(op) }, at, low); return at; }
+    if (!calm.matches) { show({ title: over ? '理性 枯渇' : o.skills[k.skill][0], tag: over ? `${info.name}制限 到達` : `SKILL ${k.skill}`, talk: `「${over ? o.limit : o.skills[k.skill][1]}」`, sub: o.name, icon: o.icon, pal: o.pal, job: o.job, hero: portrait(k), rank: rank(op).e, top: perfect(op) }, at, low); return at; }
   }
   const [mk, title, sub, talk] = {
-    ops: () => ['', over ? '理性 枯渇' : o.skills[k.skill][0], over ? `${info.name}制限 到達` : o.en, `「${over ? o.limit : o.skills[k.skill][1]}」`],
+    ops: () => ['', over ? '理性 枯渇' : o.skills[k.skill][0], over ? `${info.name}制限 到達` : o.name, `「${over ? o.limit : o.skills[k.skill][1]}」`],
     arcade: () => ['', over ? `${info.name}制限 到達！` : pick(['爆書き！！', '止まらない！', '超消費！！', 'キマった！']), over ? 'LIMIT BREAK' : `+${fmt(CHARGE)} TOKENS`, ''],
     term: () => ['', over ? '● Limit reached' : '● Write(note.md)', '', over ? `⎿ ${info.name}制限に達しました · ${info.reset}に回復` : `⎿ +${fmt(CHARGE)} tokens · 累計 ${fmt(info.total)}`],
     ink: () => ['', over ? `${info.name}分のインクを使い切りました` : 'インクを一瓶ぶん使いました', '', over ? `${info.reset}に満タンに戻ります` : `累計 ${fmt(info.total)} tokens`],

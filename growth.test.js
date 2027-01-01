@@ -6,6 +6,11 @@ import * as g from './growth.js';
 
 const fresh = (raw = { lmd: 0 }, times) => g.load(raw, times), ids = Object.keys(OPERATORS);
 
+test('隊員とボスの名前は日本名にそろえる。英字は、日本版でも英字の W と PRTS だけ', () => {
+  const names = [...Object.values(OPERATORS).map(o => o.name), ...Object.values(g.RAIDS).map(r => r.boss)];
+  assert.deepEqual(names.filter(n => /[A-Za-z]/.test(n.replace(/^(W|PRTS)(?![A-Za-z])/, ''))), []);
+});
+
 test('保存データ: 前の版の LV を引き継ぎ、壊れた値は直し、往復しても変わらない', () => {
   fresh(null, { chen: 120, w: 1e9 });
   assert.deepEqual([g.rank('chen'), g.rank('w').lv, g.rank('amiya').lv], [{ e: 0, lv: 11, exp: 0 }, 50, 1]);
