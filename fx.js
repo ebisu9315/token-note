@@ -4,7 +4,7 @@
 import { PAGE_W, PAGE_H, resample, heading, flowOf, onFrame, offFrame } from './core.js';
 import { OPERATORS, FORMS, SLOTS, tidy } from './ops.js';
 import { board, take, peek, choose as draft } from './effects.js';
-import { rank, gain, full, perfect, PLAY } from './growth.js';
+import { rank, gain, full, perfect, unlocked, pinned, PLAY } from './growth.js';
 import { painter } from './gl.js';
 import * as cutin from './cutin.js';
 import { SCENES, REST, draw, drawTrail, length, peak, palette } from './scenes.js';
@@ -325,7 +325,7 @@ export function play(kind, info, low) {
   if (theme === 'ops') {
     const op = over && now ? now.op : nextUp();
     o = OPERATORS[op];
-    k = cast(op, (!over && team.skill[op]) || Math.max(1, o.skills.length - 1 - (over ? 0 : Math.floor(Math.random() * 2))));
+    k = cast(op, (!over && pinned(op, team.skill[op])) || Math.max(1, unlocked(op) - (over ? 0 : Math.floor(Math.random() * 2))));
     live = [];
     pen ??= { x: PAGE_W / 2, y: PAGE_H / 2, a: 0 };
     appear(k); fire({ ...written(), grand: true, wait: calm.matches ? 0 : at - (peak(k) - 0.1) * 1000 }); // 帯が砕ける瞬間に、技が当たる

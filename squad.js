@@ -3,7 +3,7 @@ import { OPERATORS, JOBS, SLOTS, assign } from './ops.js';
 import { length, peak } from './scenes.js';
 import { damage, onFrame, offFrame } from './core.js';
 import { EFFECTS, explain, describeTalent, reach, tags, forecast, share, isArts } from './effects.js';
-import { rank, full, perfect, progress, topRank } from './growth.js';
+import { rank, full, perfect, progress, topRank, unlocked, pinned } from './growth.js';
 import * as fx from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -28,6 +28,7 @@ function name(c, text, y) { // 右下の名前。長ければ詰める
 // 昇進も LV も最大にした人だけの印
 export const CREST = 'M12 2.500 14.300 9.700 21.500 12 14.300 14.300 12 21.500 9.700 14.300 2.500 12 9.700 9.700zM5.500 5.500 8 8M18.500 5.500 16 8M5.500 18.500 8 16M18.500 18.500 16 16';
 export function card(op, star) {
+  star = op && pinned(op, star);
   const canvas = el('canvas', { width: CW * 2, height: CH * 2 }), c = canvas.getContext('2d');
   c.scale(2, 2);
   if (!op) {
@@ -61,7 +62,7 @@ export function card(op, star) {
   c.fillStyle = '#0c0d10e6'; c.beginPath(); c.arc(44, 338, 38, 0, 7); c.fill();
   c.lineWidth = 3; c.strokeStyle = '#5b5d63'; c.stroke(); c.strokeStyle = '#ffd60a'; c.beginPath(); c.arc(44, 338, 38, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); c.stroke();
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.font = `600 11px ${FONT}`; c.fillText('LV', 44, 318); c.font = `600 34px ${FONT}`; c.fillText(lv, 44, 351);
-  c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, star || last, 128, 306, 48, 48, 460); c.strokeStyle = star ? '#ffd60a' : '#fff'; // 得意技を選んでいれば、その絵と金の枠
+  c.fillStyle = '#17181c'; c.fillRect(128, 306, 48, 48); scene(c, op, star || unlocked(op), 128, 306, 48, 48, 460); c.strokeStyle = star ? '#ffd60a' : '#fff'; // 得意技を選んでいれば、その絵と金の枠
   c.lineWidth = 2; c.strokeRect(128, 306, 48, 48);
   c.textAlign = 'center'; // 得意なことの印
   tags(op).forEach((t, i) => { c.fillStyle = '#17181ce6'; c.fillRect(154, 104 + i * 30, 26, 26); c.fillStyle = '#fff'; c.font = `700 19px ${FONT}`; c.fillText(t, 167, 124 + i * 30); });
@@ -184,14 +185,15 @@ function compare() {
   const now = $('pickSkills').querySelector('.reach'), team = next.filter(Boolean);
   if (now) now.textContent = team.includes(pick.focus) ? ` → ${reach(pick.focus, team)}` : '';
   [...$('pickSkills').querySelectorAll('button')].forEach((b, i) => {
-    b.setAttribute('aria-pressed', !!i && pick.skill[pick.focus] === i);
-    if (i) b.querySelector('em').textContent = often(share(pick.focus, i, pick.skill[pick.focus]));
+    b.setAttribute('aria-pressed', !!i && pinned(pick.focus, pick.skill[pick.focus]) === i);
+    if (i && i <= unlocked(pick.focus)) b.querySelector('em').textContent = often(share(pick.focus, i, pick.skill[pick.focus]));
   });
 }
+export const until = i => `昇進${i - 1} で解放`; // スキル i が使えるようになるとき
 export const often = n => (n < 1.4 ? 'ほぼ毎回' : `${Math.round(n)}回に1回`);
-function star(i) { // 得意技にする。もう一度押すと、おまかせに戻る
+function star(i) { // 得意技にする。もう一度押すと、おまかせに戻る。解放前のスキルは、見本だけ見られる
   const id = pick.focus;
-  if (i && OPERATORS[id].skills.length > 2) pick.skill[id] = pick.skill[id] === i ? 0 : i;
+  if (i && i <= unlocked(id) && unlocked(id) > 1) pick.skill[id] = pick.skill[id] === i ? 0 : i;
   demo = fx.cast(id, turn = i); demoAt = 0;
   compare();
 }
@@ -214,16 +216,16 @@ function sync(moved) {
   $('pickSkills').replaceChildren(...o.skills.map(([n], i) => {
     const art = el('canvas', { width: 112, height: 112 }), c = art.getContext('2d');
     c.fillStyle = '#17181c'; c.fillRect(0, 0, 112, 112); scene(c, pick.focus, i, 0, 0, 112, 112, i ? 460 : 300);
-    return el('button', { onclick: () => star(i) }, art, el('span', {}, el('b', { textContent: n }), ...(i ? [el('em')] : []), el('small', {}, ...(i ? explain(EFFECTS[pick.focus][i - 1]) : [['', '1画書き終えるごとに出る']]).flatMap(([m, s], j) => [j && !m ? ' / ' : ' ', m ? el('i', { textContent: m }) : '', s]))));
+    return el('button', { className: i > unlocked(pick.focus) ? 'lock' : '', onclick: () => star(i) }, art, el('span', {}, el('b', { textContent: n }), ...(i ? [el('em', { textContent: until(i) })] : []), el('small', {}, ...(i ? explain(EFFECTS[pick.focus][i - 1]) : [['', '1画書き終えるごとに出る']]).flatMap(([m, s], j) => [j && !m ? ' / ' : ' ', m ? el('i', { textContent: m }) : '', s]))));
   }), ...(describeTalent(pick.focus) ? [el('p', { className: 'talent' }, el('b', { textContent: '素質　' }), describeTalent(pick.focus), el('b', { className: 'reach' }))] : []));
-  $('pickStar').hidden = o.skills.length < 3;
+  $('pickStar').hidden = unlocked(pick.focus) < 2;
   demo = null; turn = 0;
   compare();
 }
 function preview(at) { // 選んでいる人の演出を流し続ける
   const v = $('pickView'), c = v.getContext('2d'), w = v.clientWidth * 2, h = v.clientHeight * 2;
   if (v.width !== w || v.height !== h) { v.width = w; v.height = h; }
-  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { turn = pick.skill[pick.focus] || turn % (OPERATORS[pick.focus].skills.length - 1) + 1; demo = fx.cast(pick.focus, turn); demoAt = 0; }
+  if (!demo || (demoAt && at - demoAt > length(demo) * 1000 + 100)) { turn = pinned(pick.focus, pick.skill[pick.focus]) || turn % unlocked(pick.focus) + 1; demo = fx.cast(pick.focus, turn); demoAt = 0; }
   demoAt ||= at;
   const t = (at - demoAt) / 1000, skills = $('pickSkills').children;
   c.clearRect(0, 0, w, h);

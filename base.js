@@ -3,8 +3,8 @@ import { OPERATORS, JOBS } from './ops.js';
 import { EFFECTS, describe, describeTalent, share, isArts } from './effects.js';
 import * as fx from './fx.js';
 import * as cutin from './cutin.js';
-import { depot, info, has, rank, cap, full, perfect, progress, topRank, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, wants, speed, drops, limit, start, sources, jobsOf, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
-import { IDS, CREST, el, card, wall, label, often, focused, refresh } from './squad.js';
+import { depot, info, has, rank, cap, full, perfect, progress, topRank, unlocked, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, wants, speed, drops, limit, start, sources, jobsOf, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
+import { IDS, CREST, el, card, wall, label, often, until, focused, refresh } from './squad.js';
 
 const $ = id => document.getElementById(id);
 let begin, done;
@@ -112,9 +112,9 @@ function raise(to) {
     el('div', {}, el('h2', {}, o.name, el('small', { textContent: `${'★'.repeat(o.star)}　${o.job}・${isArts(op) ? '術' : '物理'}` })), ...(perfect(op) ? [el('span', { className: 'crest', innerHTML: `${svg(CREST)}育成完了。昇進・LVともに最大` })] : [])),
     el('div', { className: 'box' }, el('div', { id: 'stLv' }, el('small', { textContent: `${r.e ? `昇進${r.e}` : '未昇進'}　LV` }), big, el('small', { textContent: `/ ${max}` }), slide), el('div', { className: 'exp' }, Object.assign(el('i'), { style: `width:${pct(progress(op))}` })),
       el('div', { className: 'row' }, table), ...(perfect(op) ? [] : [el('div', { className: 'row' }, cost), el('div', { className: 'row' }, el('span', {}, jump('+1', r.lv + 1), ' ', jump('持っている分', most), ' ', jump('上限', max)), go)])),
-    ...(next ? [el('div', { className: 'box gold' }, el('h3', { textContent: `昇進${r.e + 1}　LVの上限が ${CAPS[o.star][r.e + 1]} に、素質が強く${r.e ? '、スキルのたまりが20%早く' : ''}なります` }), need(next, redo),
+    ...(next ? [el('div', { className: 'box gold' }, el('h3', { textContent: `昇進${r.e + 1}　${o.skills[r.e + 2] ? `スキル「${o.skills[r.e + 2][0]}」を解放。` : ''}LVの上限が ${CAPS[o.star][r.e + 1]} に、素質が強く${r.e ? '、スキルのたまりが20%早く' : ''}なります` }), need(next, redo),
       el('div', { className: 'row' }, el('p', { textContent: full(op) ? canPromote(op) ? '' : '赤い数字の素材が足りません。押すと、手に入る作戦が分かります。' : `LV${max} になると昇進できます。` }), el('button', { className: 'act gold', textContent: `昇進${r.e + 1} にする`, disabled: !canPromote(op), onclick: () => { if (promote(op)) { ceremony(op); raise(); } } })))] : []),
-    el('div', { className: 'box skills' }, el('h3', { textContent: '出番でも、作戦記録でも育ちます' }), ...EFFECTS[op].map((e, i) => el('p', {}, el('b', { textContent: o.skills[i + 1][0] }), el('em', { textContent: often(share(op, i + 1, star)) }), el('br'), describe(e))), ...(describeTalent(op) ? [el('p', {}, el('b', { textContent: '素質　' }), describeTalent(op))] : [])),
+    el('div', { className: 'box skills' }, el('h3', { textContent: '出番でも、作戦記録でも育ちます' }), ...EFFECTS[op].map((e, i) => el('p', { className: i < unlocked(op) ? '' : 'lock' }, el('b', { textContent: o.skills[i + 1][0] }), el('em', { textContent: i < unlocked(op) ? often(share(op, i + 1, star)) : until(i + 1) }), el('br'), describe(e))), ...(describeTalent(op) ? [el('p', {}, el('b', { textContent: '素質　' }), describeTalent(op))] : [])),
   );
   body.dataset.op = op;
   draw(); gold();
@@ -127,8 +127,8 @@ function raise(to) {
 }
 function ceremony(op) { // 昇進の演出。大技と同じカットインを、この画面の上で流す
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
-  const o = OPERATORS[op], { e } = rank(op);
-  cutin.run($('stCut'), { title: `昇進${e}`, sub: o.name, tag: `ELITE ${e}`, talk: `「${o.skills.at(-1)[1]}」`, icon: o.icon, pal: o.pal, job: o.job, hero: fx.portrait(fx.cast(op, o.skills.length - 1)), rank: e, top: e === topRank(op), at: 1.7, low: false, flow: 1 }, () => {});
+  const o = OPERATORS[op], { e } = rank(op), skill = o.skills[e + 1]; // この昇進で解放したスキル。★3には、ない
+  cutin.run($('stCut'), { title: `昇進${e}`, sub: o.name, tag: `ELITE ${e}`, talk: skill ? `スキル「${skill[0]}」を解放` : `「${o.skills.at(-1)[1]}」`, icon: o.icon, pal: o.pal, job: o.job, hero: fx.portrait(fx.cast(op, unlocked(op))), rank: e, top: e === topRank(op), at: 1.7, low: false, flow: 1 }, () => {});
 }
 
 // ---------- 作戦 ----------

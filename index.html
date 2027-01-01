@@ -178,7 +178,7 @@
   #sqNote, #pickNote { flex:1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0 var(--s4); font-size:15px; line-height:20px; color:var(--ink); font-weight:600; }
   #pickNote .up { color:#0a5f96; } #pickNote .down { color:var(--danger); }
   #sqQuick { display:flex; align-items:center; gap:var(--s4); width:232px; padding:0; border:1px solid #fff; } #sqQuick i { display:grid; place-items:center; width:60px; height:100%; background:#0a8fdc; }
-  #sqTop #sqStaff, .sqTop #sqStaff { width:96px; } #pickGrow { display:flex; align-items:center; justify-content:space-between; padding-right:var(--s5); } #pickGrow button { color:#fff; background-color:#0a6fae; } #pickSkills em { float:right; margin-left:var(--s2); font-size:12px; line-height:22px; font-style:normal; font-weight:600; color:#0a5f96; }
+  #sqTop #sqStaff, .sqTop #sqStaff { width:96px; } #pickGrow { display:flex; align-items:center; justify-content:space-between; padding-right:var(--s5); } #pickGrow button { flex:none; color:#fff; background-color:#0a6fae; } #pickSkills em { float:right; margin-left:var(--s2); font-size:12px; line-height:22px; font-style:normal; font-weight:600; color:#0a5f96; }
   .sqTop #sqTrash { width:64px; background-color:#7a0c10; border:1px solid #fff; }
   #sqField { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; gap:var(--s3); }
   .arrow { flex:none; height:160px; width:52px; padding:0; color:#fff; filter:drop-shadow(0 2px 3px #0008); } .arrow svg { width:48px; height:140px; stroke-width:1.6; stroke-linecap:butt; stroke-linejoin:miter; }
@@ -201,6 +201,7 @@
   #pickSkills { flex:1; min-height:0; overflow:auto; } #pickSide h3 { padding:var(--s1) var(--s5); font-size:15px; line-height:20px; color:#fff; background:#5b5d63; } #pickSkills button { display:flex; align-items:center; gap:var(--s3); width:100%; padding:var(--s2) var(--s5); text-align:left; }
   #pickSkills canvas { flex:none; width:56px; height:56px; } #pickSkills b { display:block; font-weight:600; } #pickSkills small { font-size:12px; line-height:16px; color:var(--dim); } #pickSkills .on { background-color:#fff; } #pickSkills [aria-pressed=true] { box-shadow:inset 0 0 0 3px #0a8fdc; } #pickSkills [aria-pressed=true] b::after { content:"得意技"; margin-left:var(--s2); padding:0 var(--s1); font-size:12px; color:#fff; background:#0a6fae; }
   #pickSkills i { display:inline-block; width:16px; margin-right:var(--s1); font-style:normal; font-weight:700; text-align:center; color:#fff; background:#2f3136; } #pickStar { float:right; font-size:12px; font-weight:400; }
+  .skills .lock em, #pickSkills .lock em { color:#8a4b00; } #pickSkills .lock canvas { filter:grayscale(1) brightness(.55); }
   #pickSide #pickSkills .talent { margin:var(--s2) var(--s5) var(--s4); font-size:12px; line-height:16px; } .talent b { color:var(--ink); }
   #pickJobs { display:grid; grid-template-columns:repeat(9,1fr); background:#2f3136; box-shadow:0 2px 6px #0006; } #pickJobs button { display:grid; justify-items:center; gap:2px; min-width:0; min-height:60px; padding:var(--s2) 0; font-size:12px; line-height:16px; color:#c3c5c9; border-bottom:4px solid #0000; } #pickJobs [aria-pressed=true] { color:#fff; font-weight:600; background-color:#4a4d55; border-color:#0a8fdc; }
   #pickList .card { background:linear-gradient(#e4e6ea 70%,#17181c 70%); }

@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
 import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset } from './effects.js';
+import { depot, CAPS, unlocked } from './growth.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
+const elite = e => { depot.ranks = Object.fromEntries(Object.keys(OPERATORS).map(op => [op, [Math.min(e, CAPS[OPERATORS[op].star].length - 1), 1, 0]])); }; // 全員を昇進させる
 
 test('全員の全スキルに効果と説明がある。どれも知っている言葉だけで書いてある', () => {
   const words = ['pow', 'n', 'atk', 'vul', 'spd', 'heal', 'def', 'echo', 'bomb', 'time', 'guard', 'stop', 'sp', 'call', 'copy', 'again', 'grow', 'charge', 'open', 'low', 'dp', 'cure', 'rest'], used = new Set();
@@ -87,10 +89,27 @@ test('閉じても続きから始められる。「コンボが続く間」の�
 test('素質がだれに効くか。得意技を選ぶと目安が変わる', () => {
   assert.equal(reach('mostima', ['mostima', 'chen', 'eyja']), 'モスティマ・エイヤフィヤトラに効く'); assert.equal(reach('siege', ['siege']), 'シージに効く');
   assert.equal(reach('shu', ['shu', 'ling']), 'あと2人で効く'); assert.equal(reach('exusiai', ['exusiai']), '効く相手がいない'); assert.equal(reach('kroos', ['kroos']), '');
-  const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time);
+  elite(2); const team = ['suzuran', 'skalter', 'eyja'], f = i => forecast(team, damage, { suzuran: i, skalter: i }); assert.ok(f(1).time > f(3).time); elite(0);
+  assert.deepEqual(f(3), f(0)); // まだ使えないスキルを選んであっても、おまかせと同じ
+});
+
+test('スキル2は昇進1、スキル3は昇進2で解放。解放したら、すぐに出る', () => {
+  for (const e of [0, 1, 2]) {
+    elite(e);
+    for (const op in OPERATORS) for (const star of [0, 1, 2, 3]) {
+      const b = fresh(), seen = new Set(); for (let i = 0; i < 60; i++) seen.add(choose(b, op, star));
+      assert.deepEqual([...seen].sort(), [1, 2, 3].slice(0, Math.min(e + 1, EFFECTS[op].length)), `${op} 昇進${e}`);
+      assert.equal(unlocked(op), seen.size);
+      const most = { 3: 1, 4: 2, 5: op === 'amiya' ? 3 : 2, 6: 3 }[OPERATORS[op].star]; if (e === 2) assert.equal(seen.size, most, op); // 最後まで昇進すれば、全部使える
+    }
+  }
+  elite(0); const b = fresh(); for (let i = 0; i < 20; i++) assert.equal(choose(b, 'surtr'), 1);
+  elite(1); assert.equal(choose(b, 'surtr'), 2); elite(0);
+  assert.ok(tags('surtr').length < (elite(2), tags('surtr').length)); elite(0); // 印も、使えるスキルの分だけ
 });
 
 test('スキルは、本家のSPが多いものほど出にくい。得意技は倍の速さでたまり、どの技も必ず出る', () => {
+  elite(2);
   for (const op in OPERATORS) for (const star of [0, 1]) {
     const b = fresh(), n = EFFECTS[op].map(() => 0), need = n.map((_, i) => every(op, i + 1, star));
     for (let i = 0; i < 240; i++) n[choose(b, op, star) - 1]++;
@@ -99,13 +118,14 @@ test('スキルは、本家のSPが多いものほど出にくい。得意技は
     assert.ok(Math.abs(share(op, 1, star) - 240 / n[0]) < 0.01);
     if (n.length > 1) assert.ok(every(op, 1, 1) <= every(op, 1, 0) || every(op, 1, 0) === 1, op);
   }
+  elite(0);
 });
 
 test('どの編成でも、火力の目安は行きすぎない', () => {
   const ids = Object.keys(OPERATORS), rnd = (() => { let s = 7; return () => (s = s * 16807 % 2147483647) / 2147483647; })();
-  for (let i = 0; i < 60; i++) {
+  for (const e of [0, 1, 2]) for (let i = elite(e) ?? 0; i < 60; i++) {
     const team = [...ids].sort(() => rnd() - 0.5).slice(0, 1 + i % 12), f = forecast(team, damage, Object.fromEntries(team.map(op => [op, i % 2 ? EFFECTS[op].length : 0])));
-    assert.ok(Object.values(f).every(Number.isFinite) && f.power > 0.2 && f.power < 8 && f.pace >= 1 && f.pace < 3, JSON.stringify([team, f]));
+    assert.ok(Object.values(f).every(Number.isFinite) && f.power > 0.1 && f.power < [8, 12, 18][e] && f.pace >= 1 && f.pace < 3, JSON.stringify([team, f]));
   }
-  const b = fresh(); for (const op of ids) { act(b, op, 1, 1, ids); assert.ok(status(b, ids).every(s => s.length === 3 && !/NaN|Inf|undef/.test(s.join()))); }
+  elite(0); const b = fresh(); for (const op of ids) { act(b, op, 1, 1, ids); assert.ok(status(b, ids).every(s => s.length === 3 && !/NaN|Inf|undef/.test(s.join()))); }
 });

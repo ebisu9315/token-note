@@ -6,7 +6,7 @@
 // 長さは秒でなく「技の回数」で数える。考えている間に効果が減らない。原作の秒数は、およそ5秒で1回に直した。攻撃力の上がる時間が長いスキルは、通常攻撃（1画ごと）が強くなるので echo。SPの少ない「次の通常攻撃時」は、すぐ次へ回るので spd
 import { OPERATORS } from './ops.js';
 import { STATS } from './stats.js';
-import { might, force } from './growth.js';
+import { might, force, unlocked, pinned } from './growth.js';
 
 const ON = Infinity; // 原作の「退場まで効果継続」= コンボが続く間
 const RAPID = { pow: 1.45, spd: [0.25, 3] }, FORCE = { pow: 1.7, echo: [0.3, 20] }, STRIKE = { pow: 2.9, spd: [0.3, 1] }, CHARGE_IN = { pow: 0.6, dp: 6 }, MEND = { pow: 0.3, time: 10, heal: [0.9, 5] }; // 名前が同じスキルは効果も同じ
@@ -121,10 +121,11 @@ export function share(op, skill, star) {
   for (let i = 0; i < 240; i++) n += choose(b, op, star) === skill;
   return 240 / n;
 }
-// 次に出す技の番号。たまった技のうち、得意技、なければいちばん珍しいもの（同じなら、長く出ていないもの）。どれもたまっていなければ、いちばん軽い技でつなぐ（強い技が、約束より多く出ないように）
+// 次に出す技の番号。使えるのは昇進で解放した技だけ（まだの技もたまり続け、解放したらすぐ出る）。たまった技のうち、得意技、なければいちばん珍しいもの（同じなら、長く出ていないもの）。どれもたまっていなければ、いちばん軽い技でつなぐ（強い技が、約束より多く出ないように）。8回待った技は先に出す。昇進2では、2回でたまる技が2つあると、残りが出なくなるため
 export function choose(b, op, star = 0) {
-  const need = EFFECTS[op].map((_, i) => every(op, i + 1, star)), g = b.tank[op] = (b.tank[op] ?? need.map(n => n / 2)).map(v => v + 1);
-  const on = g.map((v, i) => i).filter(i => g[i] >= need[i]), at = on.length ? on.reduce((a, i) => (i + 1 === star || (a + 1 !== star && need[i] + g[i] / 100 > need[a] + g[a] / 100) ? i : a)) : need.reduce((a, n, i) => (n - g[i] / 100 < need[a] - g[a] / 100 ? i : a), 0);
+  star = pinned(op, star);
+  const need = EFFECTS[op].map((_, i) => every(op, i + 1, star)), g = b.tank[op] = (b.tank[op] ?? need.map(n => n / 2)).map(v => v + 1), all = [...need.keys()].slice(0, unlocked(op)), rare = i => (g[i] >= 8 ? 9 : i + 1 === star ? 8.5 : need[i]) + g[i] / 1e4;
+  const on = all.filter(i => g[i] >= need[i]), at = on.length ? on.reduce((a, i) => (rare(i) > rare(a) ? i : a)) : all.reduce((a, i) => (need[i] - g[i] / 100 < need[a] - g[a] / 100 ? i : a));
   g[at] = 0;
   return at + 1;
 }
@@ -191,10 +192,11 @@ export function reach(op, team) {
   const l = team.filter(x => fits(who[1], x, op, team));
   return l.length ? `${l.map(x => OPERATORS[x].name).join('・')}に効く` : '効く相手がいない';
 }
-// カードに出す、得意なことの印
+// カードに出す、得意なことの印。まだ使えないスキルの分は出さない
+const usable = op => EFFECTS[op].slice(0, unlocked(op));
 export function tags(op) {
   const n = {};
-  for (const e of [...EFFECTS[op], TALENTS[op]?.[1] ?? {}]) {
+  for (const e of [...usable(op), TALENTS[op]?.[1] ?? {}]) {
     const good = Object.keys(e).filter(k => MARK[k] && !(k === 'atk' && e.atk[2] === 'self') && !(k === 'time' && e.time < 0) && !(k === 'def' && e.def[0] < 0) && !(k === 'spd' && e.spd[1] === 1)); // 自分だけ、不利になる、一瞬だけのものは得意に数えない
     for (const m of new Set(good.map(k => MARK[k]))) n[m] = (n[m] ?? 0) + 1;
   }
@@ -306,7 +308,7 @@ export function status(b, team, away = 0) {
   return [
     ...all('atk', '攻', v => `+${pct(v)}`), ...all('vul', '脆', v => `+${pct(v)}`), ...all('spd', '速', v => `+${pct(Math.min(HASTE, v))}`),
     ...(b.stop ? [['止', '', b.stop]] : []), ...(b.echo.length ? [['追', `+${pct(echo)}`, more || '']] : []), ...(b.bombs.length ? [['爆', '', Math.min(...b.bombs.map(m => m.left))]] : []),
-    ...(charge && team.some(op => EFFECTS[op].some(e => e.charge)) ? [['溜', '', charge]] : []), ...(Math.round(extra) ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
+    ...(charge && team.some(op => usable(op).some(e => e.charge)) ? [['溜', '', charge]] : []), ...(Math.round(extra) ? [['守', `${sign(Math.round(extra))}秒`, '']] : []), ...(pool >= 1 ? [['時', clock(pool), '']] : []), ...(guard ? [['耐', '', guard]] : []),
   ];
 }
 

@@ -44,6 +44,8 @@ const pay = list => { for (const [id, n] of list) if (+id === LMD) depot.lmd -= 
 export const enough = list => list.every(([id, n]) => has(id) >= n);
 
 export function rank(op) { const [e, lv, exp] = depot.ranks[op] ?? [0, 1, 0]; return { e, lv, exp }; }
+export const unlocked = op => Math.min(OPERATORS[op].skills.length - 1, rank(op).e + 1); // 使えるスキルの数。本家と同じく、スキル2は昇進1、スキル3は昇進2から
+export const pinned = (op, n) => (n <= unlocked(op) ? n : 0); // 得意技。まだ使えないものを選んであれば、解放されるまで「おまかせ」
 export const named = op => OPERATORS[op].name;
 export const cap = (op, e = rank(op).e) => CAPS[OPERATORS[op].star][e];
 export const progress = op => { const { e, lv, exp } = rank(op); return full(op) ? 1 : exp / EXP[e][lv - 1]; }; // 次の LV まで（0〜1）
