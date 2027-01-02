@@ -1,7 +1,7 @@
 // 育成と作戦の計算。画面に触らないので node でテストできる（growth.test.js）。
 // 数値は本家の表（stats.js）をそのまま使い、このアプリの仕組みに置き換える:
 //   攻撃力 → 技の威力 / HP → コンボの猶予 / 防御力 → ボスの制限時間 / 術耐性 → 予備時間の回復量
-import { OPERATORS, level } from './ops.js';
+import { OPERATORS, JOBS, level } from './ops.js';
 import { STATS, ITEMS as BASIC, RECIPES as WORKS, EXP, FEE } from './stats.js';
 import { GEAR, PARTS, MIX } from './gear.js';
 
@@ -69,6 +69,28 @@ export function might(op, r = rank(op), m = r.e > 1 ? module(op) : null) {
   return { pow: a.atk / b.atk * (1 + t('pow')), grace: (a.hp - b.hp) * HP_K + t('grace'), hold: a.def * DEF_K + t('hold'), heal: a.res * RES_K + t('heal'), talent: 1 + r.e / 4 + (m ? (m.lv - 1) * 0.15 : 0), sp: (r.e > 1 ? 0.8 : 1) * (1 - t('sp')), dp: t('dp'), quick: t('quick') + (m?.add[4] ?? 0) / 100 };
 }
 export const force = (team, key) => team.reduce((n, op) => n + might(op)[key], 0);
+
+// オペレーターの並び替え（本家のソート: 項目ごとに昇順・降順。同点は 昇進/LV → レア度 → 元の順）
+export const SORTS = [['lv', 'レベル', true], ['star', 'レア度', true], ['use', '出番', true], ['job', '職業', false], ['name', '名前', false]];
+const JOB_AT = Object.fromEntries(Object.keys(JOBS).map((j, i) => [j, i]));
+const JA = new Intl.Collator('ja');
+export function sortOps(ids, { by = 'lv', desc = true, times = {}, pin = [] } = {}) {
+  const base = new Map(ids.map((id, i) => [id, i])), top = new Map();
+  for (const id of pin) if (id && !top.has(id)) top.set(id, top.size);
+  const lv = id => { const r = rank(id); return r.e * 1000 + r.lv; }, dir = desc ? -1 : 1;
+  const cmp = {
+    lv: (a, b) => (lv(a) - lv(b)) * dir,
+    star: (a, b) => (OPERATORS[a].star - OPERATORS[b].star) * dir,
+    use: (a, b) => ((times[a] ?? 0) - (times[b] ?? 0)) * dir,
+    job: (a, b) => (JOB_AT[OPERATORS[a].job] - JOB_AT[OPERATORS[b].job]) * dir,
+    name: (a, b) => JA.compare(OPERATORS[a].name, OPERATORS[b].name) * dir,
+  }[by] ?? (() => 0);
+  return [...ids].sort((a, b) => {
+    const pa = top.has(a), pb = top.has(b);
+    if (pa || pb) return pa && pb ? top.get(a) - top.get(b) : pa ? -1 : 1;
+    return cmp(a, b) || lv(b) - lv(a) || OPERATORS[b].star - OPERATORS[a].star || base.get(a) - base.get(b);
+  });
+}
 
 // ---------- LV ----------
 export const PLAY = 200; // 出番1回の経験値（12人編成のとき。少ない人数では出番が増えるので、その分減らす）

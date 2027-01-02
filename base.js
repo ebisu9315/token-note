@@ -3,8 +3,8 @@ import { OPERATORS, JOBS } from './ops.js';
 import { EFFECTS, effect, boost, describe, describeTalent, share, isArts } from './effects.js';
 import * as fx from './fx.js';
 import * as cutin from './cutin.js';
-import { depot, info, has, rank, cap, full, perfect, progress, topRank, unlocked, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, lacks, speed, drops, bounty, skillLv, mastery, skillCost, skillGate, canTrain, train, modsOf, modOpen, modStage, module, modCost, canBuild, build, equip, MOD_LV, limit, start, sources, jobsOf, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
-import { IDS, CREST, el, card, wall, label, often, until, focused, refresh } from './squad.js';
+import { depot, info, has, rank, cap, full, perfect, progress, topRank, unlocked, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, lacks, speed, drops, bounty, skillLv, mastery, skillCost, skillGate, canTrain, train, modsOf, modOpen, modStage, module, modCost, canBuild, build, equip, MOD_LV, limit, start, sources, jobsOf, sortOps, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
+import { IDS, CREST, el, card, wall, sortBar, label, often, until, focused, refresh } from './squad.js';
 
 const $ = id => document.getElementById(id);
 let begin, done;
@@ -53,7 +53,8 @@ function about(id, back) {
 
 // ---------- 人事 ----------
 const TABS = { list: '隊員', depot: '倉庫', craft: '加工所' };
-let tab = 'list', one = null, job = '', order = 'lv', onShut = null; // one = 育てている人、order = 並び
+let tab = 'list', one = null, job = '', onShut = null; // one = 育てている人
+const stSort = { by: 'lv', desc: true };
 const gold = () => { $('stGold').textContent = `龍門幣 ${fmt(has(LMD))}`; };
 export async function openStaff(shut, op = null) { // shut = 閉じたとき、下の画面を書き直す
   await fx.ready;
@@ -82,15 +83,23 @@ function show() {
 }
 function list() {
   const grid = el('div', { id: 'stList' }), scroll = el('div', { className: 'scroll' }, grid), team = fx.members(), { times } = fx.squad();
-  const bar = el('div', { id: 'stBar' }, ...['', ...Object.keys(JOBS)].map(j => press(el('button', { textContent: j || '全て', onclick: () => { job = j; list(); } }), j === job)), el('button', { textContent: { lv: '並び: LV', use: '並び: 出番', job: '並び: 職業' }[order], onclick: () => { order = { lv: 'use', use: 'job', job: 'lv' }[order]; list(); } }));
-  const score = { lv: id => rank(id).e * 100 + rank(id).lv, use: id => times[id], job: () => 0 }[order];
-  $('stBody').replaceChildren(bar, scroll);
-  wall(scroll)(grid, IDS.filter(id => !job || OPERATORS[id].job === job).sort((a, b) => score(b) - score(a)), id => { one = id; show(); });
-  for (const b of grid.children) {
-    const id = b.dataset.id;
-    b.setAttribute('aria-label', label(id));
-    b.querySelector('i').textContent = canPromote(id) ? '昇進できます' : full(id) && !perfect(id) ? 'LV上限' : team.includes(id) ? '編成中' : '';
+  const filters = [['', '全て'], ['team', '編成中'], ...Object.keys(JOBS).map(j => [j, j])];
+  const bar = el('div', { id: 'stBar' }, ...filters.map(([k, name]) => { const b = el('button', { textContent: name, onclick: () => { job = k; fill(); } }); b.dataset.k = k; return b; }));
+  const sbar = sortBar(stSort, () => fill());
+  $('stBody').replaceChildren(bar, sbar, scroll);
+  const draw = wall(scroll);
+  function fill() {
+    for (const b of bar.children) if (press(b, b.dataset.k === job).dataset.k === job) b.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    const filtered = IDS.filter(id => !job || (job === 'team' ? team.includes(id) : OPERATORS[id].job === job));
+    draw(grid, sortOps(filtered, { ...stSort, times }), id => { one = id; show(); });
+    for (const b of grid.children) {
+      const id = b.dataset.id;
+      b.setAttribute('aria-label', label(id));
+      b.querySelector('i').textContent = canPromote(id) ? '昇進できます' : full(id) && !perfect(id) ? 'LV上限' : team.includes(id) ? '編成中' : '';
+    }
+    scroll.scrollTop = 0;
   }
+  fill();
 }
 // 育成。本家のステータスと、このアプリでの意味を並べる
 const MEAN = { atk: ['攻撃力', m => `技の威力 ×${m.pow.toFixed(2)}`], hp: ['HP', m => `コンボの猶予 +${m.grace.toFixed(1)}秒`], def: ['防御力', m => `ボスの制限時間 +${(m.hold * 100).toFixed(1)}%`], res: ['術耐性', m => `予備時間の回復 +${Math.round(m.heal * 100)}%`] };

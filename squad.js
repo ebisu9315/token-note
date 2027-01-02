@@ -3,7 +3,7 @@ import { OPERATORS, JOBS, SLOTS, assign } from './ops.js';
 import { length, peak } from './scenes.js';
 import { damage, onFrame, offFrame } from './core.js';
 import { effect, explain, describeTalent, reach, tags, forecast, share, isArts } from './effects.js';
-import { rank, full, perfect, progress, topRank, unlocked, pinned, mastery } from './growth.js';
+import { rank, full, perfect, progress, topRank, unlocked, pinned, mastery, SORTS, sortOps } from './growth.js';
 import * as fx from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -143,25 +143,63 @@ export function wall(root) { // 人事の一覧でも使う
     }));
   };
 }
-const picks = wall($('pickScroll'));
+// 本家風の並び替えバー。押した項目に切り替え、同じ項目をもう一度押すと昇順・降順を裏返す
+export function sortBar(state, onChange) {
+  const bar = el('div', { className: 'sortBar' }, el('span', { textContent: '並び替え' }));
+  bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', '並び替え');
+  for (const [key, title, defDesc] of SORTS) {
+    const dir = el('span', { className: 'dir' }, el('i', { textContent: '▲' }), el('i', { textContent: '▼' }));
+    dir.setAttribute('aria-hidden', 'true');
+    const b = el('button', {
+      onclick: () => {
+        if (state.by === key) state.desc = !state.desc;
+        else { state.by = key; state.desc = defDesc; }
+        paint();
+        onChange();
+      },
+    }, title, dir);
+    b.dataset.by = key;
+    bar.append(b);
+  }
+  function paint() {
+    for (const b of bar.querySelectorAll('button')) {
+      const on = b.dataset.by === state.by, [, title] = SORTS.find(x => x[0] === b.dataset.by);
+      b.setAttribute('aria-pressed', on);
+      b.dataset.dir = on ? (state.desc ? 'desc' : 'asc') : '';
+      b.setAttribute('aria-label', `${title}順${on ? `（${state.desc ? '降順' : '昇順'}。押すと${state.desc ? '昇順' : '降順'}に切り替え）` : ''}`);
+    }
+  }
+  paint();
+  return bar;
+}
+
+const picks = wall($('pickScroll')), pickSort = { by: 'lv', desc: true };
+let pickJob = '';
 $('pickJobs').append(...['', ...Object.keys(JOBS)].map(job => {
   const b = el('button', { onclick: () => only(job) }, job || '全て');
   b.dataset.job = job;
   b.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24"><path d="${JOBS[job] ?? 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'}"/></svg>`);
   return b;
 }));
+$('pickHead').append(sortBar(pickSort, () => { if (pick) { renderPick(); sync(false); } }));
 function only(job) { // 職業でしぼる
+  pickJob = job;
   for (const b of $('pickJobs').children) b.setAttribute('aria-pressed', b.dataset.job === job);
   for (const b of $('pickList').children) b.hidden = !!job && OPERATORS[b.dataset.id].job !== job;
   $('pickScroll').scrollTop = 0;
 }
+function renderPick() {
+  picks($('pickList'), sortOps(IDS, { ...pickSort, times: fx.squad().times, pin: pick.pin }), tap);
+  only(pickJob);
+}
 function showPick(slot) {
-  const now = roster();
-  pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean), skill: { ...fx.squad().skill }, was: outlook(now, fx.squad().skill) };
-  pick.focus = pick.chosen[0] ?? IDS.find(id => !now.includes(id)) ?? IDS[0];
+  const now = roster(), pin = slot === null ? now.filter(Boolean) : [now[slot], ...now].filter(Boolean);
+  pick = { slot, chosen: slot === null ? now.filter(Boolean) : [now[slot]].filter(Boolean), pin, skill: { ...fx.squad().skill }, was: outlook(now, fx.squad().skill) };
+  const ordered = sortOps(IDS, { ...pickSort, times: fx.squad().times, pin });
+  pick.focus = pick.chosen[0] ?? ordered.find(id => !now.includes(id)) ?? ordered[0];
+  pickJob = '';
   $('sqMain').hidden = true; $('sqPick').hidden = false;
-  picks($('pickList'), IDS, tap);
-  only('');
+  renderPick();
   sync(true);
   $('pickList').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   offFrame(preview);
@@ -241,9 +279,8 @@ export const focused = () => ($('squad').open && pick?.focus) || null;
 export function refresh() { // 人事で育てたあと
   if (!$('squad').open) return;
   if (!pick) return showMain();
-  picks($('pickList'), IDS, tap);
+  renderPick();
   sync(true);
-  only([...$('pickJobs').children].find(b => b.getAttribute('aria-pressed') === 'true').dataset.job);
 }
 export async function openSquad(done) {
   await fx.ready;

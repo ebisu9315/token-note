@@ -129,3 +129,28 @@ test('作戦: 弱点・形態・勝ち・初回の報酬・制限時間', () => 
   assert.deepEqual([g.edge(r, false), g.edge(r, true), g.edge(undefined, true)], [1.3, 1, 1]);
   fresh(); assert.equal(g.speed(), 2000); for (let i = 0; i < 600; i++) g.tempo(2, 100); assert.ok(Math.abs(g.speed() - 3000) < 1);
 });
+
+test('並び替え: レベル・レア度・出番・職業・名前の昇順降順と、編成中の先頭固定', () => {
+  fresh({ ranks: { kroos: [1, 55, 0], chen: [2, 1, 0], surtr: [1, 80, 0], amiya: [0, 50, 0] } });
+  const sample = ['amiya', 'kroos', 'surtr', 'chen'];
+  // レベル順は昇進段階 → LV の順。同じならレア度が高いほうが先
+  assert.deepEqual(g.sortOps(sample, { by: 'lv', desc: true }), ['chen', 'surtr', 'kroos', 'amiya']);
+  assert.deepEqual(g.sortOps(sample, { by: 'lv', desc: false }), ['amiya', 'kroos', 'surtr', 'chen']);
+  // 同じ LV 同士はレア度が高いほうが先
+  fresh();
+  assert.deepEqual(g.sortOps(['kroos', 'amiya', 'chen'], { by: 'lv', desc: true }), ['chen', 'amiya', 'kroos']);
+  // レア度順（昇順・降順）
+  fresh({ ranks: { chen: [2, 10, 0], surtr: [0, 1, 0] } });
+  assert.deepEqual(g.sortOps(['kroos', 'surtr', 'amiya', 'chen'], { by: 'star', desc: true }), ['chen', 'surtr', 'amiya', 'kroos']);
+  assert.deepEqual(g.sortOps(['kroos', 'surtr', 'amiya', 'chen'], { by: 'star', desc: false }), ['kroos', 'amiya', 'chen', 'surtr']);
+  // 出番順
+  assert.deepEqual(g.sortOps(sample, { by: 'use', desc: true, times: { kroos: 90, amiya: 30, chen: 5, surtr: 0 } }), ['kroos', 'amiya', 'chen', 'surtr']);
+  assert.deepEqual(g.sortOps(sample, { by: 'use', desc: false, times: { kroos: 90, amiya: 30, chen: 5, surtr: 0 } }), ['surtr', 'chen', 'amiya', 'kroos']);
+  // 職業順（先鋒→前衛→…→狙撃→術師）と名前順（五十音）
+  assert.deepEqual(g.sortOps(['amiya', 'kroos', 'chen'], { by: 'job', desc: false }), ['chen', 'kroos', 'amiya']);
+  assert.deepEqual(g.sortOps(['amiya', 'kroos', 'chen'], { by: 'job', desc: true }), ['amiya', 'kroos', 'chen']);
+  assert.deepEqual(g.sortOps(['surtr', 'amiya', 'chen'], { by: 'name', desc: false }), ['amiya', 'surtr', 'chen']);
+  assert.deepEqual(g.sortOps(['surtr', 'amiya', 'chen'], { by: 'name', desc: true }), ['chen', 'surtr', 'amiya']);
+  // 編成中は先頭に固定（重複があっても最初の位置を守る）
+  assert.deepEqual(g.sortOps(sample, { by: 'lv', desc: true, pin: ['amiya', 'kroos', 'amiya'] }), ['amiya', 'kroos', 'chen', 'surtr']);
+});

@@ -1,6 +1,6 @@
 // アプリ一式を端末に保存し、通信なしで開けるようにする。https のときだけ app.js から登録される。
 // VERSION はファイルの中身から決まる。直したら `node --test` が正しい値を教える。変えないと、端末は古い版を使い続ける
-const VERSION = 'c66b63c333';
+const VERSION = '9295b34808';
 const FILES = ['./', 'app.js', 'base.js', 'combo.js', 'core.js', 'cutin.js', 'dock.js', 'effects.js', 'fx.js', 'gl.js', 'gear.js', 'growth.js', 'ink.js', 'kit.js', 'lasso.js', 'ops.js', 'pages.js', 'parts.js', 'pdfio.js', 'scenes.js', 'scenes2.js', 'scenes3.js', 'scenes4.js', 'scroll.js', 'squad.js', 'stats.js', 'store.js', 'vfx.png', 'combo.woff2', 'hit.woff2', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 // PDFを読む部品は大きい（4MB）ので、初めて使ったときに保存する。フォルダの名前に版が入っている
