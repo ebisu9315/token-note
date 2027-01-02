@@ -79,16 +79,15 @@ export function spend(u, pen, units, p, now, w, pay = c => c) { // pay = 本来�
 // 技のもとのダメージ。これにスキルの威力と編成の効果が掛かる（effects.js の act）。kind = grand（帯の出る大技）、wide（全画面の演出）、small（ほかの技）。wrote = 前の技から書いた量
 export const damage = (kind, wrote) => (kind === 'grand' ? 1000 : kind === 'wide' ? Math.min(400, Math.max(60, wrote * 0.6)) : Math.min(120, Math.max(20, wrote * 0.2)));
 
-// トークンを減らす。by = ペンの名前か 'skill'
+// トークンを減らす。by = ペンの名前か 'skill'。5時間枠を使い切ったら、回復するまで5時間も週もそれ以上進まない（書き続けはでき、追加使用量に数える）
 export function drain(u, by, cost, now) {
   roll(u, now);
-  let over = 0;
-  for (const k in WINDOWS) {
-    u[k].start ||= now; // 枠は最初の一画から始まる
-    u[k].used += cost;
-    over = Math.max(over, Math.min(cost, u[k].used - u.max[k]));
-  }
-  u.extra += over;
+  for (const k in WINDOWS) u[k].start ||= now; // 枠は最初の一画から始まる
+  const takeFive = Math.min(cost, Math.max(0, u.max.five - u.five.used));
+  const takeWeek = Math.min(takeFive, Math.max(0, u.max.week - u.week.used));
+  u.five.used += takeFive;
+  u.week.used += takeWeek;
+  u.extra += cost - Math.min(takeFive, takeWeek);
   u.total += cost;
   u.byPen[by] = (u.byPen[by] || 0) + cost;
   const d = dayKey(now);
@@ -262,8 +261,9 @@ export function parseBackup(text) {
     for (const k of ['byPen', 'days'])
       for (const [n, v] of Object.entries(u[k] || {})) usage[k][n] = num(v);
     for (const k in WINDOWS) {
-      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used), got: num(u[k]?.got), brew: num(u[k]?.brew) };
       usage.max[k] = num(u.max?.[k]) || usage.max[k];
+      const used = Math.min(usage.max[k], num(u[k]?.used));
+      usage[k] = { start: num(u[k]?.start), used, got: num(u[k]?.got), brew: num(u[k]?.brew) || (used >= usage.max[k] ? 1 : 0) };
     }
   }
   return { books, pages, images, usage };

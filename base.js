@@ -45,7 +45,7 @@ function about(id, back) {
     ...(p ? [el('p', { textContent: potionText(id) }), el('div', { className: 'row' }, el('button', { className: `act${p[5] ? ' gold' : ''}`, textContent: '1本使う', disabled: !has(id), onclick: () => { if (drink(id)) { done(); about(id, back); } } }))] : []),
     ...(ways.length ? [el('h3', { textContent: '落とす作戦' }), el('div', { className: 'ways' }, ...ways)] : []),
     ...(r ? [el('h3', { textContent: '加工所で作る' }), need([...r[1], [LMD, r[0]]], () => about(id, back)), el('div', { className: 'row' }, el('button', { className: 'act', textContent: '1つ作る', disabled: !canCraft(id), onclick: () => { craft(id); about(id, back); } }))] : []),
-    el('p', { textContent: +id === LMD ? '書いた分と技のダメージの4分の1がたまります。報酬と作戦でも手に入ります。' : p ? (p[5] ? '週制限を使い切るごとにランダムで1本もらえます。効果は掛け算で重ね掛けできます。' : '5時間制限を使い切るごとにランダムで1本もらえます。効果は足し算で重ね掛けできます。') : CARDS[id] ? `隊員の経験値 ${fmt(CARDS[id][2])}。使用量の報酬と作戦で手に入ります。` : id < 10000 && !jobsOf(id) ? '' : '5時間制限と週制限の報酬でも手に入ります。編成の人に足りないものが優先です。' }),
+    el('p', { textContent: +id === LMD ? '書いた分と技のダメージの4分の1がたまります。報酬と作戦でも手に入ります。' : p ? (p[5] ? '週制限を使い切るとランダムで1本もらえます。効果は掛け算で重ね掛けできます。' : '5時間制限を使い切るとランダムで1本もらえます。効果は足し算で重ね掛けできます。') : CARDS[id] ? `隊員の経験値 ${fmt(CARDS[id][2])}。使用量の報酬と作戦で手に入ります。` : id < 10000 && !jobsOf(id) ? '' : '5時間制限と週制限の報酬でも手に入ります。編成の人に足りないものが優先です。' }),
     el('div', { className: 'row' }, el('span'), el('button', { className: 'solid', textContent: '閉じる', onclick: close })),
   );
   if (!box.open) box.showModal();
@@ -90,7 +90,7 @@ function show() {
       el('div', { className: `box${act.some(x => x.broken) ? ' gold' : ''}` },
         el('h3', { textContent: act.length ? `発動中のポーション（${act.reduce((n, x) => n + x.n, 0)}本重ね掛け中）` : '発動中のポーションはありません' }),
         ...(act.length ? [el('div', { className: 'activePots' }, ...act.map(e => el('p', {}, el('b', { textContent: `${e.label} ${formatElixir(e)}` }), el('small', { textContent: `${e.n > 1 ? `${e.n}本重ね　` : ''}残り ${rem(e.end - now)}` }))))]
-          : [el('p', { textContent: '5時間制限を使い切るごとに加算の霊薬（30分）、週制限を使い切るごとに乗算の聖薬（3時間）がランダムで1本もらえます。同じ効果は何度でも重ね掛けできます。' })])),
+          : [el('p', { textContent: '5時間制限を使い切ると加算の霊薬（30分）、週制限を使い切ると乗算の聖薬（3時間）がランダムで1本もらえます。同じ効果は何度でも重ね掛けできます。' })])),
       el('h3', { textContent: '週制限の聖薬（3時間・掛け算で重ね掛け）' }),
       el('div', { className: 'potions' }, ...group(true).map(([id, p]) => row(id, p))),
       el('h3', { textContent: '5時間制限の霊薬（30分・足し算で重ね掛け）' }),

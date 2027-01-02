@@ -30,15 +30,18 @@ test('5時間枠は最初の一画から始まり、週の枠は残る', () => {
   near(u.total, 420);
 });
 
-test('追加使用量は上限を超えた分だけで、二重に数えない', () => {
+test('追加使用量は上限を超えた分だけで、二重に数えない。5時間枠を使い切ると回復まで5時間も週も進まない', () => {
   const u = newUsage();
-  u.max = { five: 300, week: 300 };
+  u.max = { five: 300, week: 600 };
   spend(u, 'ball', A4, 0.5, T0);
   assert.equal(u.extra, 0);
   spend(u, 'ball', A4, 0.5, T0);
-  near(u.extra, 120);
+  near(u.five.used, 300); near(u.week.used, 300); near(u.extra, 120);
   spend(u, 'ball', A4, 0.5, T0);
-  near(u.extra, 330);
+  near(u.five.used, 300); near(u.week.used, 300); near(u.extra, 330); // 5時間枠も週枠も300で止まる
+  // 5時間たって回復すると、また週枠も進む
+  spend(u, 'ball', A4, 0.5, T0 + WINDOWS.five);
+  near(u.five.used, 210); near(u.week.used, 510); near(u.extra, 330);
 });
 
 test('消しゴムは点と点の間の線にも当たる', () => {

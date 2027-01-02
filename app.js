@@ -39,7 +39,7 @@ for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => 
 
 // ---------- 保存 ----------
 let usage = newUsage();
-try { usage = { ...usage, ...renew(JSON.parse(localStorage.usage)) }; } catch {}
+try { usage = { ...usage, ...renew(JSON.parse(localStorage.usage)) }; for (const k in WINDOWS) { if (usage[k].used >= usage.max[k]) { usage[k].used = usage.max[k]; usage[k].brew ||= 1; } } } catch {}
 try { grow.load(JSON.parse(localStorage.depot ?? 'null'), fx.squad().times); } catch { grow.load(null, fx.squad().times); }
 const saveUsage = () => { try { localStorage.usage = JSON.stringify(usage); localStorage.depot = JSON.stringify(grow.depot); } catch { toast('使用量を保存できませんでした'); } };
 // 書いている間は1画、1発ごとに変わる。そのたびに書き込まず、まとめて保存する。裏に回るときは leave() が必ず書く
@@ -635,9 +635,8 @@ function consume(use, edge = 1) { // edge = ボスの弱点を突いた倍率
   attack(c * edge);
   for (const [k, name] of [['five', '5時間'], ['week', '週']]) {
     const { got, out } = grow.ladder(k, usage[k].used, usage.max[k], usage[k].got ?? 0, fx.members());
-    const full = Math.floor(usage[k].used / usage.max[k]), had = usage[k].brew ?? Math.floor(before[k] / 100);
-    const pots = full > had ? grow.brew(k, full - had) : [];
-    if (pots.length) usage[k].brew = full;
+    const pots = usage[k].used >= usage.max[k] && !usage[k].brew ? grow.brew(k, 1) : [];
+    if (pots.length) usage[k].brew = 1;
     if (out.length || pots.length) {
       usage[k].got = got;
       const items = [...out.flat(), ...pots];
@@ -1361,8 +1360,8 @@ function boss(b, now) {
   text(b.Note, usage[b.k].start ? `${left(usage[b.k].start + WINDOWS[b.k] - now)}後に回復` : '未使用');
   text($(`${b.k}Left`), usage[b.k].start ? left(usage[b.k].start + WINDOWS[b.k] - now) : '未使用');
   if (cur && next < b.hp && now - b.at < 400) return;
-  text($(`${b.k}Pct`), next ? `${Math.ceil(next * 100)}%` : `+${fmt(used - max)}`); $(`${b.k}Pct`).classList.toggle('down', !next);
-  text(b.Hp, next ? `残り ${fmt(max - used)} / ${fmt(max)}` : `上限に到達 +${fmt(used - max)}`);
+  text($(`${b.k}Pct`), next ? `${Math.ceil(next * 100)}%` : '0%'); $(`${b.k}Pct`).classList.toggle('down', !next);
+  text(b.Hp, next ? `残り ${fmt(max - used)} / ${fmt(max)}` : '上限に到達（回復待ち）');
   sink(b, next, now);
 }
 function sink(b, next, now) { // バーを next（0〜1）まで動かす
@@ -1431,7 +1430,7 @@ function fillStats() {
     ...(page ? [['このページ', fmt(page.tokens)], ['このノート', fmt(book.tokens)]] : []), null,
     ...Object.entries(PENS).map(([k, p]) => [`${p.name} ×${p.mult}`, fmt(usage.byPen[k] || 0)]),
     ['技のダメージ', fmt(usage.byPen.skill || 0)], null,
-    ...[['five', '5時間'], ['week', '週']].map(([k, n]) => { const l = grow.LADDER[k], i = usage[k].got ?? 0; return [`次の素材（${n}）`, i < l.length ? `あと ${fmt(Math.max(0, usage.max[k] * (i + 1) / l.length - usage[k].used))} で ${grow.RANKS[l[i]]}${i === l.length - 1 ? `＋${k === 'week' ? '聖薬' : '霊薬'}` : ''}` : `達成済み（+${fmt(usage.max[k])}ごとに${k === 'week' ? '聖薬' : '霊薬'}）`]; }),
+    ...[['five', '5時間'], ['week', '週']].map(([k, n]) => { const l = grow.LADDER[k], i = usage[k].got ?? 0; return [`次の素材（${n}）`, i < l.length ? `あと ${fmt(Math.max(0, usage.max[k] * (i + 1) / l.length - usage[k].used))} で ${grow.RANKS[l[i]]}${i === l.length - 1 ? `＋${k === 'week' ? '聖薬' : '霊薬'}` : ''}` : '達成済み（回復待ち）']; }),
     ...(grow.activeElixirs().length ? [null, ...grow.activeElixirs().map(e => [`薬　${e.label}${e.n > 1 ? ` ×${e.n}` : ''}`, `${grow.formatElixir(e)}　残り${left(e.end - Date.now())}`])] : []),
     ...(fx.current() === 'ops' && chips().some(x => x[0] !== '薬') ? [null, ...chips().filter(x => x[0] !== '薬').map(([k, v, n]) => [`${k}　${MARKS[k]}`, [v, n && `残り${n}${k === '追' ? '画' : '回'}`].filter(Boolean).join('　')])] : []), // 上のバーの印の意味
   ];
