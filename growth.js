@@ -10,14 +10,42 @@ export const CAPS = { 3: [40, 55], 4: [45, 60, 70], 5: [50, 70, 80], 6: [50, 80,
 const GOLD = { 3: [10000], 4: [15000, 60000], 5: [20000, 120000], 6: [30000, 180000] }; // 昇進の龍門幣
 const SHARE = 4; // 昇進・スキル・モジュールの素材は、本家の個数をこれで割る（切り上げ）。勉強の合間に集まる量にする
 export const CARDS = { 2004: ['上級作戦記録', 5, 2000], 2003: ['中級作戦記録', 4, 1000], 2002: ['初級作戦記録', 3, 400], 2001: ['入門作戦記録', 2, 200] }; // 番号: [名前, レア度, 経験値]
+// ポーション（消耗品）。5時間制限を使い切ると加算の霊薬（30分）、週制限を使い切ると乗算の聖薬（3時間・壊れアイテム）がランダムでもらえる
+// 番号: [名前, レア度, 効果キー, 値, 持続分, 乗算か, 効果名]
+export const POTIONS = {
+  5001: ['剛力の霊薬', 4, 'atk', 0.3, 30, false, '技の威力'],
+  5002: ['破甲の劇薬', 4, 'boss', 0.35, 30, false, 'ボスへのダメージ'],
+  5003: ['疾風の霊薬', 4, 'spd', 0.2, 30, false, '技の回転速度'],
+  5004: ['追撃の秘薬', 4, 'echo', 0.35, 30, false, '1画ごとの追加ダメージ'],
+  5005: ['必殺の霊薬', 4, 'dp', 0.4, 30, false, '大技ゲージのたまり'],
+  5006: ['集中の秘薬', 4, 'pile', 0.5, 30, false, 'スキルの重ね速度'],
+  5007: ['不動の霊薬', 4, 'grace', 60, 30, false, 'コンボの猶予'],
+  5008: ['財宝の霊薬', 4, 'lmd', 0.5, 30, false, 'もらえる龍門幣'],
+  5009: ['戦訓の霊薬', 4, 'exp', 1, 30, false, '隊員の獲得経験値'],
+  5010: ['豊穣の秘薬', 4, 'loot', 0.3, 30, false, '作戦の報酬'],
+  5011: ['弱点看破の薬', 4, 'weak', 0.35, 30, false, 'ボスの弱点ダメージ'],
+  5012: ['不屈の霊薬', 4, 'hold', 0.25, 30, false, 'ボスの制限時間'],
+  5101: ['覇王の聖薬', 5, 'atk', 2.5, 180, true, '技の威力'],
+  5102: ['殲滅の聖薬', 5, 'boss', 2.5, 180, true, 'ボスへのダメージ'],
+  5103: ['神速の聖薬', 5, 'spd', 1.8, 180, true, '技の回転速度'],
+  5104: ['連撃の聖薬', 5, 'echo', 3, 180, true, '1画のダメージ'],
+  5105: ['覚醒の聖薬', 5, 'dp', 3, 180, true, '大技ゲージのたまり'],
+  5106: ['極意の聖薬', 5, 'pile', 4, 180, true, 'スキルの重ね速度'],
+  5107: ['永遠の聖薬', 5, 'grace', 3, 180, true, 'コンボの猶予'],
+  5108: ['黄金の聖薬', 5, 'lmd', 3, 180, true, 'もらえる龍門幣'],
+  5109: ['叡智の聖薬', 5, 'exp', 4, 180, true, '隊員の獲得経験値'],
+  5110: ['天恵の聖薬', 5, 'loot', 2.5, 180, true, '作戦の報酬'],
+  5111: ['必滅の聖薬', 5, 'weak', 2.5, 180, true, 'ボスの弱点ダメージ'],
+  5112: ['時空の聖薬', 5, 'hold', 3, 180, true, 'ボスの制限時間'],
+};
 export const LMD = 4001;
-export const info = id => (+id === LMD ? ['龍門幣', 4] : CARDS[id] ?? ITEMS[id]);
+export const info = id => (+id === LMD ? ['龍門幣', 4] : CARDS[id] ?? POTIONS[id] ?? ITEMS[id]);
 const SOC = ['先鋒', '前衛', '重装', '狙撃', '術師', '医療', '補助', '特殊']; // SoC の番号は 3211 から職業順
 const isSoc = id => id > 3200 && id < 3300;
 const RES_K = 0.002, HP_K = 1 / 400, DEF_K = 0.00005; // 術耐性1 = 回復+0.2%、HP400 = 猶予1秒、防御100 = 制限時間+0.5%
 
 // ---------- 持ち物と育ち具合 ----------
-const fresh = () => ({ lmd: 20000, items: { 2004: 5 }, ranks: {}, skills: {}, mods: {}, op: null, clears: {}, hard: 1, again: false, pace: [0, 0] }); // pace = いつもの速さを測る [分, トークン]
+const fresh = () => ({ lmd: 20000, items: { 2004: 5 }, elixirs: [], ranks: {}, skills: {}, mods: {}, op: null, clears: {}, hard: 1, again: false, pace: [0, 0] }); // elixirs = 発動中のポーション [[id, 期限ms], …]、pace = いつもの速さを測る [分, トークン]
 export const depot = fresh();
 // 保存データやバックアップを、必ず正しい形にして返す。times = 前の版の出番の回数（LV の引き継ぎに使う）
 export function tidyDepot(raw, times = {}) {
@@ -35,6 +63,7 @@ export function tidyDepot(raw, times = {}) {
   }
   d.lmd = int(raw.lmd); d.items = {};
   for (const [id, n] of Object.entries(raw.items ?? {})) if (info(id) && int(n)) d.items[id] = int(n);
+  for (const x of raw.elixirs ?? []) if (POTIONS[x?.[0]] && num(x[1]) > 0) d.elixirs.push([+x[0], num(x[1])]);
   for (const [id, c] of Object.entries(raw.clears ?? {})) if (RAIDS[id] && int(c?.[0])) d.clears[id] = [int(c[0]), int(c[1])];
   if (raw.hard >= 0.25 && raw.hard <= 4) d.hard = raw.hard;
   d.again = raw.again === true;
@@ -203,7 +232,65 @@ export function ladder(k, used, max, got, team, rand = Math.random) {
   for (; got < steps.length && used >= max * (got + 1) / steps.length; got++) out.push(give([[useful(pool(steps[got]), team, rand), 1], ...records(k === 'five' ? 8000 + 2000 * got : 20000), [LMD, k === 'five' ? 5000 : 10000]]));
   return { got, out };
 }
-export const earn = tokens => { depot.lmd += tokens / 4; }; // 書いた分と技の分から、龍門幣がたまる
+// ---------- ポーション ----------
+const cleanNum = v => Number(v.toFixed(2)).toString();
+export function pruneElixirs(now = Date.now()) {
+  if (depot.elixirs.some(x => x[1] <= now)) depot.elixirs = depot.elixirs.filter(x => x[1] > now);
+  return depot.elixirs;
+}
+// 効果 key の、いまの加算合計と乗算の積（5時間ポーションは足し算、週ポーションは掛け算）
+export function elixir(key, now = Date.now()) {
+  let add = 0, mul = 1;
+  for (const [id, end] of pruneElixirs(now)) {
+    const p = POTIONS[id];
+    if (p && p[2] === key && end > now) { if (p[5]) mul *= p[3]; else add += p[3]; }
+  }
+  return { add, mul, scale: (1 + add) * mul };
+}
+// ポーションを1本飲む。同じ効果は加算（5時間）や乗算（週）で重ね掛けできる
+export function drink(id, now = Date.now()) {
+  const p = POTIONS[id];
+  if (!p || !has(id)) return false;
+  pay([[+id, 1]]);
+  depot.elixirs.push([+id, now + p[4] * 60e3]);
+  if (p[2] === 'hold' && depot.op && depot.op.end > now) {
+    depot.op.end = p[5] ? now + (depot.op.end - now) * p[3] : depot.op.end + RAIDS[depot.op.id].min * 60e3 * p[3];
+  }
+  return true;
+}
+export function potionText(id) {
+  const p = POTIONS[id];
+  if (!p) return '';
+  const [, , key, v, min, mul, label] = p;
+  const mag = mul ? `×${cleanNum(v)}倍（乗算）` : key === 'grace' ? `+${v}秒（加算）` : `+${Math.round(v * 100)}%（加算）`;
+  return `${label} ${mag}・${min >= 60 ? `${min / 60}時間` : `${min}分`}`;
+}
+export function activeElixirs(now = Date.now()) {
+  const map = new Map();
+  for (const [id, end] of pruneElixirs(now)) {
+    const [, , key, v, , mul, label] = POTIONS[id];
+    const cur = map.get(key) ?? { key, label, add: 0, mul: 1, n: 0, end: 0, broken: false };
+    if (mul) { cur.mul *= v; cur.broken = true; } else cur.add += v;
+    cur.n++; cur.end = Math.max(cur.end, end);
+    map.set(key, cur);
+  }
+  return [...map.values()];
+}
+export function formatElixir({ key, add, mul }) {
+  if (key === 'grace') return [add && `+${Math.round(add)}秒`, mul > 1 && `×${cleanNum(mul)}倍`].filter(Boolean).join('・');
+  if (mul === 1) return `+${Math.round(add * 100)}%`;
+  if (!add) return `×${cleanNum(mul)}倍`;
+  return `×${cleanNum((1 + add) * mul)}倍（+${Math.round(add * 100)}%×${cleanNum(mul)}）`;
+}
+// 制限を使い切ったときのランダムなポーション抽選。k = 'five'（加算）または 'week'（乗算・壊れ）
+export function brew(k, count = 1, rand = Math.random) {
+  const list = Object.keys(POTIONS).map(Number).filter(id => POTIONS[id][5] === (k === 'week'));
+  const out = [];
+  for (let i = 0; i < count; i++) out.push([list[Math.floor(rand() * list.length)], 1]);
+  return out.length ? give(out) : [];
+}
+
+export const earn = (tokens, now = Date.now()) => { depot.lmd += tokens / 4 * elixir('lmd', now).scale; }; // 書いた分と技の分から、龍門幣がたまる
 
 // ---------- 作戦 ----------
 // ステージ名・ボス・HP・素材は本家のもの。本家のドロップは中級までなので、上級より上は「その素材から作れるもの」を足した
@@ -246,16 +333,19 @@ export const KINDS = { mid: '中ボス', soc: 'SoC', book: 'アーツ学', gold:
 export const RAIDS = Object.fromEntries(list.flatMap(([kind, l]) => l.map(([id, name, boss, hp, weak, drop, phases = 1]) => [id, { id, kind, min: Math.max(10, Math.round((hp * phases / PAR * 1.5 + 3) / 5) * 5), name, boss, hp: hp * phases, weak, phases, drop: drop[0] === 's' || drop[0] === 'S' ? drop.slice(1).map(j => [3200 + j * 10 + (drop[0] === 's' ? 1 : 3), drop[0] === 's' ? 2 : 1]) : [...drop, ...(EXTRA[kind] ?? [])], either: typeof drop[0] === 'string' }])));
 export const jobsOf = id => SOC[Math.floor((id - 3200) / 10) - 1]; // SoC の職業
 const WEAK = 1.3;
-export const edge = (raid, arts) => (raid?.weak === (arts ? '術' : '物理') ? WEAK : 1); // 弱点を突いたときの倍率
-export const limit = (raid, team) => raid.min * 60 * (1 + force(team, 'hold')); // 制限時間（秒）。防御力で伸びる
+export const edge = (raid, arts, now = Date.now()) => { if (raid?.weak !== (arts ? '術' : '物理')) return 1; const { add, mul } = elixir('weak', now); return (WEAK + add) * mul; }; // 弱点を突いたときの倍率
+export const limit = (raid, team, now = Date.now()) => { const { add, mul } = elixir('hold', now); return raid.min * 60 * (1 + force(team, 'hold') + add) * mul; }; // 制限時間（秒）。防御力とポーションで伸びる
 export const speed = () => (depot.pace[0] > 5 ? depot.pace[1] / depot.pace[0] : PAR); // いつもの速さ（1分あたり）。まだ測れていなければ、5時間で60万の速さ
 export function tempo(sec, tokens) { const k = 0.5 ** (sec / 60 / 120); depot.pace = [depot.pace[0] * k + sec / 60, depot.pace[1] * k + tokens]; } // 2時間前の書き方は半分の重さで数える
 // ボスの体力の倍率 h で、もらえるものが何倍になるか。上げるほど、かかる時間より多くもらえ、下げると時間より減る
 export const bounty = (h = depot.hard) => (h < 1 ? h * h : h ** 1.5);
 const coins = raid => (raid.kind === 'gold' ? [] : [[LMD, raid.hp / 4]]); // どの作戦でももらえる龍門幣。龍門幣の作戦は、落とすものに入っている
-export const drops = raid => [...raid.drop, ...coins(raid)].map(([id, n]) => [id, n * bounty()]); // もらえる見込みの個数。端数は、その割合で1つ増える
+export const drops = (raid, now = Date.now()) => {
+  const gift = bounty() * elixir('loot', now).scale, lmdK = elixir('lmd', now).scale, expK = elixir('exp', now).scale;
+  return [...raid.drop, ...coins(raid)].map(([id, n]) => [id, n * gift * (id === LMD ? lmdK : CARDS[id] ? expK : 1)]);
+}; // もらえる見込みの個数。端数は、その割合で1つ増える
 
-export function start(id, team, now) { const max = Math.round(RAIDS[id].hp * depot.hard); return depot.op = { id, hp: max, max, start: now, end: now + limit(RAIDS[id], team) * 1000 }; }
+export function start(id, team, now) { const max = Math.round(RAIDS[id].hp * depot.hard); return depot.op = { id, hp: max, max, start: now, end: now + limit(RAIDS[id], team, now) * 1000 }; }
 // ボスに当たった。'phase' = 次の形態へ、'win' = 倒した
 export function hurt(n) {
   const o = depot.op, step = o.max / RAIDS[o.id].phases, at = v => Math.ceil(v / step), was = at(o.hp);
@@ -263,12 +353,15 @@ export function hurt(n) {
   return o.hp <= 0 ? 'win' : at(o.hp) < was ? 'phase' : '';
 }
 export function win(team, now, rand = Math.random) { // 素材を渡す
-  const { id, max, start } = depot.op, r = RAIDS[id], h = max / r.hp, gift = bounty(h), easy = h < 0.999, sec = Math.round((now - start) / 1000), [n, best] = depot.clears[id] ?? [0, 0], first = !n && !easy, one = r.either && useful(r.drop.map(x => x[0]), team, rand);
-  const main = r.drop.filter(d => !one || d[0] === one).map(([id, n]) => [id, Math.floor(n * gift + rand())]).filter(d => d[1]);
+  const { id, max, start } = depot.op, r = RAIDS[id], h = max / r.hp, lootK = elixir('loot', now).scale, lmdK = elixir('lmd', now).scale, expK = elixir('exp', now).scale, gift = bounty(h) * lootK, easy = h < 0.999, sec = Math.round((now - start) / 1000), [n, best] = depot.clears[id] ?? [0, 0], first = !n && !easy, one = r.either && useful(r.drop.map(x => x[0]), team, rand);
+  const main = r.drop.filter(d => !one || d[0] === one).map(([id, n]) => {
+    const k = gift * (id === LMD ? lmdK : CARDS[id] ? expK : 1);
+    return [id, id === LMD ? Math.round(n * k) : Math.floor(n * k + rand())];
+  }).filter(d => d[1]);
   const more = first ? [[useful(pool({ mid: 3, soc: 3, book: 3, gold: 3, exp: 3, boss: 4, last: 5 }[r.kind]), team, rand), 1]] : [];
   if (!easy) depot.clears[id] = [n + 1, best ? Math.min(best, sec) : sec]; // 体力を下げたときは、撃破の記録にも初回の報酬にも数えない
   depot.op = null;
-  return { raid: r, sec, first, got: give([...main, ...more, ...(r.kind === 'exp' ? [] : records(r.hp * gift * 0.4)), ...coins(r).map(([id, n]) => [id, Math.round(n * gift)])]) };
+  return { raid: r, sec, first, got: give([...main, ...more, ...(r.kind === 'exp' ? [] : records(r.hp * gift * expK * 0.4)), ...coins(r).map(([id, n]) => [id, Math.round(n * gift * lmdK)])]) };
 }
 // その素材を落とす作戦
 export const sources = id => Object.values(RAIDS).filter(r => r.drop.some(d => d[0] === +id));

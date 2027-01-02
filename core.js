@@ -56,8 +56,8 @@ export const newUsage = () => ({
   rate: 1, // トークン倍率。書いた分・技・ボスへのダメージ・もらえるものが、まとめて速くなる
   total: 0, mm: 0, extra: 0, dp: 0, byPen: {}, days: {}, // dp = 技の効果で大技ゲージに足した分
   max: { five: 600000, week: 3000000 },
-  five: { start: 0, used: 0, got: 0 }, // got = 受け取ったごほうびの数（growth.js の ladder）
-  week: { start: 0, used: 0, got: 0 },
+  five: { start: 0, used: 0, got: 0, brew: 0 }, // got = 受け取ったごほうびの数（growth.js の ladder）、brew = 受け取ったポーションの数
+  week: { start: 0, used: 0, got: 0, brew: 0 },
 });
 
 export function dayKey(t) {
@@ -68,7 +68,7 @@ export function dayKey(t) {
 // 期限が過ぎた枠を全回復させる
 export function roll(u, now) {
   for (const k in WINDOWS)
-    if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0, got: 0 };
+    if (u[k].start && now >= u[k].start + WINDOWS[k]) u[k] = { start: 0, used: 0, got: 0, brew: 0 };
 }
 
 export function spend(u, pen, units, p, now, w, pay = c => c) { // pay = 本来の量から、いま減らす量を決める
@@ -262,7 +262,7 @@ export function parseBackup(text) {
     for (const k of ['byPen', 'days'])
       for (const [n, v] of Object.entries(u[k] || {})) usage[k][n] = num(v);
     for (const k in WINDOWS) {
-      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used), got: num(u[k]?.got) };
+      usage[k] = { start: num(u[k]?.start), used: num(u[k]?.used), got: num(u[k]?.got), brew: num(u[k]?.brew) };
       usage.max[k] = num(u.max?.[k]) || usage.max[k];
     }
   }

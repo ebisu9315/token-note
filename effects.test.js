@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { OPERATORS } from './ops.js';
 import { damage } from './core.js';
 import { EFFECTS, TALENTS, GRACE, describe, describeTalent, tags, every, share, choose, fresh, take, peek, act, stroke, grace, life, resume, status, forecast, reach, explain, MARKS, freeze, thaw, board, reset, effect, boost, piled, pile, worth, LAYERS, GAIN, FULL } from './effects.js';
-import { depot, CAPS, unlocked } from './growth.js';
+import { depot, CAPS, unlocked, load, drink } from './growth.js';
 import { GEAR } from './gear.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), all = r => r.hits.reduce((a, x) => a + x, 0);
@@ -157,4 +157,26 @@ test('スキルの重ね: 書いた分だけ重なり、約50分で最大にな�
   assert.ok(Math.abs(hit(act(b, 'chen', 1, 100, ['chen'])) / hit(act(a, 'chen', 1, 100, ['chen'])) - 1 - GAIN * LAYERS) < 1e-6);
   assert.equal(pile(b, 'chen', 1), LAYERS); act(b, 'chen', 1, 100, ['chen'], { grand: true, sec: 99 }); assert.equal(status(b, ['chen'])[0][0], '重');
   Object.assign(board, { pile: { chen1: 0.5 } }); const s = freeze(); reset(); assert.equal(pile(board, 'chen', 1), 0); thaw(s); assert.equal(pile(board, 'chen', 1), LAYERS / 2); reset();
+});
+
+test('ポーションの効果: 技の威力・追加ダメージ・猶予・速度・重ね速度に効き、編成の目安には混ざらない', () => {
+  const team = ['chen', 'amiya'];
+  const baseF = forecast(team, damage);
+  const baseHit = act(fresh(), 'chen', 1, 100, team).hits[0], basePace = peek(fresh(), team).pace, baseGrace = grace(fresh(), team);
+  load({ lmd: 0, items: { 5001: 2, 5101: 1, 5004: 2, 5104: 2, 5007: 2, 5107: 1, 5003: 1, 5103: 1, 5006: 1, 5106: 1 } });
+  const now = Date.now();
+  drink(5001, now); drink(5001, now); near(act(fresh(), 'chen', 1, 100, team).hits[0], baseHit * 1.6);
+  drink(5101, now); near(act(fresh(), 'chen', 1, 100, team).hits[0], baseHit * 4);
+  drink(5004, now); drink(5004, now); near(stroke(fresh(), 100), 70);
+  drink(5104, now); near(stroke(fresh(), 100), (1.7 * 3 - 1) * 100);
+  drink(5104, now); near(stroke(fresh(), 100), (1.7 * 9 - 1) * 100);
+  drink(5007, now); drink(5007, now); near(grace(fresh(), team), baseGrace + 120);
+  drink(5107, now); near(grace(fresh(), team), (baseGrace + 120) * 3);
+  drink(5003, now); drink(5103, now); assert.ok(peek(fresh(), team).pace < basePace * 0.6);
+  const pSlow = fresh(); act(pSlow, 'chen', 1, 100, team, { sec: 10, useElixir: false });
+  drink(5006, now); drink(5106, now);
+  const pFast = fresh(); act(pFast, 'chen', 1, 100, team, { sec: 10 });
+  near(pFast.pile.chen1, pSlow.pile.chen1 * 6);
+  near(forecast(team, damage).power, baseF.power);
+  load({ lmd: 0 });
 });

@@ -4,7 +4,7 @@
 import { PAGE_W, PAGE_H, resample, heading, flowOf, onFrame, offFrame } from './core.js';
 import { OPERATORS, FORMS, SLOTS, tidy } from './ops.js';
 import { board, take, peek, choose as draft } from './effects.js';
-import { rank, gain, full, perfect, unlocked, pinned, PLAY } from './growth.js';
+import { rank, gain, full, perfect, unlocked, pinned, PLAY, elixir } from './growth.js';
 import { painter } from './gl.js';
 import * as cutin from './cutin.js';
 import { SCENES, REST, draw, drawTrail, length, peak, palette } from './scenes.js';
@@ -138,7 +138,7 @@ function appear(k) { // 編成順に1人ずつ登場する
   now = held = k; lastCast = performance.now();
   line = skills[k.skill][1] || pick(write, line);
   team.times[k.op]++;
-  grew = gain(k.op, Math.round(PLAY * members().length / SLOTS)) ? k.op : ''; // 出番のたびに育つ
+  grew = gain(k.op, Math.round(PLAY * members().length / SLOTS * elixir('exp').scale)) ? k.op : ''; // 出番のたびに育つ
   if (grew && full(k.op)) onFull(k.op);
   canvas.dataset.now = `${name} ${skills[k.skill][0]} 型${k.form + 1}`;
 }

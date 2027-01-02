@@ -3,7 +3,7 @@ import { OPERATORS, JOBS } from './ops.js';
 import { EFFECTS, effect, boost, describe, describeTalent, share, isArts } from './effects.js';
 import * as fx from './fx.js';
 import * as cutin from './cutin.js';
-import { depot, info, has, rank, cap, full, perfect, progress, topRank, unlocked, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, lacks, speed, drops, bounty, skillLv, mastery, skillCost, skillGate, canTrain, train, modsOf, modOpen, modStage, module, modCost, canBuild, build, equip, MOD_LV, limit, start, sources, jobsOf, sortOps, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
+import { depot, info, has, rank, cap, full, perfect, progress, topRank, unlocked, stat, might, force, plan, reachable, feed, nextCost, canPromote, promote, canCraft, craft, lacks, speed, drops, bounty, skillLv, mastery, skillCost, skillGate, canTrain, train, modsOf, modOpen, modStage, module, modCost, canBuild, build, equip, MOD_LV, limit, start, sources, jobsOf, sortOps, drink, potionText, activeElixirs, formatElixir, POTIONS, ITEMS, RECIPES, CARDS, LMD, CAPS, KINDS, RAIDS } from './growth.js';
 import { IDS, CREST, el, card, wall, sortBar, label, often, until, focused, refresh } from './squad.js';
 
 const $ = id => document.getElementById(id);
@@ -23,8 +23,8 @@ const GLYPH = { // 素材の番号の上4桁ごと
   3107: 'M7 3c6 4 4 14 10 18M17 3c-6 4-4 14-10 18M8.500 7h7M8.500 17h7M10.500 12h3', 3108: 'M8 4l4 2.300v4.700L8 13.300 4 11V6.300zM16 11l4 2.300V18l-4 2.300L12 18v-4.700zM12 6.300 16 4l4 2.300', 3109: 'M12 2v20M3.500 7l17 10M20.500 7l-17 10M12 8l3.500 2v4L12 16l-3.500-2v-4z',
   3015: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z', 3016: 'M3 3h11v11H3zM10 10h11v11H10zM14 3l7 7M3 14l7 7',
 };
-const BOOK = 'M5 3h12l2 2v16H7a2 2 0 0 1-2-2zM5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h6', CHIP = { 3401: 'M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12 3 7', 3402: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', 3403: 'M12 2l8.700 5v10L12 22l-8.700-5V7zM8 9h8v6H8zM12 5v4M12 15v4' }, TAPE = 'M2 6h20v12H2zM10 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM18 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM8 14h8', COIN = 'M12 3a9 9 0 1 0 .01 0M9 7.500h3.500a4.500 4.500 0 0 1 0 9H9zM7 12h6';
-const glyph = id => (id === LMD ? COIN : CARDS[id] ? TAPE : CHIP[id] ?? (id > 3300 && id < 3400 ? BOOK : id < 10000 ? JOBS[jobsOf(id)] : GLYPH[Math.floor(id / 10)]));
+const BOOK = 'M5 3h12l2 2v16H7a2 2 0 0 1-2-2zM5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h6', CHIP = { 3401: 'M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12 3 7', 3402: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', 3403: 'M12 2l8.700 5v10L12 22l-8.700-5V7zM8 9h8v6H8zM12 5v4M12 15v4' }, TAPE = 'M2 6h20v12H2zM10 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM18 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM8 14h8', COIN = 'M12 3a9 9 0 1 0 .01 0M9 7.500h3.500a4.500 4.500 0 0 1 0 9H9zM7 12h6', FLASK = 'M9 3h6M10 3v5l-4.5 7.5A4.5 4.5 0 0 0 9.4 21h5.2a4.5 4.5 0 0 0 3.9-5.5L14 8V3M7.5 15h9', ELIXIR = 'M9 2h6M10 2v4.5L5 13l4 8h6l4-8-5-6.5V2M12 10.5l1.2 2.3 2.3 1.2-2.3 1.2-1.2 2.3-1.2-2.3-2.3-1.2 2.3-1.2z';
+const glyph = id => (id === LMD ? COIN : POTIONS[id] ? (POTIONS[id][5] ? ELIXIR : FLASK) : CARDS[id] ? TAPE : CHIP[id] ?? (id > 3300 && id < 3400 ? BOOK : id < 10000 ? JOBS[jobsOf(id)] : GLYPH[Math.floor(id / 10)]));
 export const FOE = { book: BOOK, gold: COIN, exp: TAPE, mid: 'M12 4c2.600 3.500 4.500 6 4.500 9a4.500 4.500 0 0 1-9 0c0-3 1.900-5.500 4.500-9zM7 10C4.500 9 3.500 6.500 3.500 4M17 10c2.500-1 3.500-3.500 3.500-6M10 13.500l1 .8M14 13.500l-1 .8', soc: 'M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6zM9 12h6M12 9v6', boss: 'M4 19h16M4 16 3 6l5 4 4-6 4 6 5-4-1 10z', last: 'M2 13c4-6 16-6 20 0-4 6-16 6-20 0zM12 10a3 3 0 1 0 .01 0M12 7V2M6 8 4 4M18 8l2-4' };
 export const emblem = r => svg(FOE[r.kind]);
 // 素材1つ分。note = 下の数字、tap = 押したとき
@@ -38,13 +38,14 @@ const need = (list, back) => el('div', { className: 'tiles' }, ...list.map(([id,
 
 // 素材の説明。どこで手に入るか
 function about(id, back) {
-  const box = $('item'), r = RECIPES[id], lack = lacks(fx.members())[id], close = () => { box.close(); back?.(); };
+  const box = $('item'), r = RECIPES[id], p = POTIONS[id], lack = lacks(fx.members())[id], close = () => { box.close(); back?.(); };
   const ways = sources(id).map(x => el('button', { textContent: `${x.id}　${x.boss}　${KINDS[x.kind]}`, onclick: () => { box.close(); $('staff').close(); openRaids(x.id); } }));
   box.replaceChildren(
     el('header', {}, tile(id, ''), el('div', {}, el('h2', { id: 'itemName', textContent: info(id)[0] }), el('p', { textContent: `持っている数 ${fmt(has(id))}${lack ? `　編成の人の${lack[1]}に、あと ${lack[0]}` : ''}` }))),
+    ...(p ? [el('p', { textContent: potionText(id) }), el('div', { className: 'row' }, el('button', { className: `act${p[5] ? ' gold' : ''}`, textContent: '1本使う', disabled: !has(id), onclick: () => { if (drink(id)) { done(); about(id, back); } } }))] : []),
     ...(ways.length ? [el('h3', { textContent: '落とす作戦' }), el('div', { className: 'ways' }, ...ways)] : []),
     ...(r ? [el('h3', { textContent: '加工所で作る' }), need([...r[1], [LMD, r[0]]], () => about(id, back)), el('div', { className: 'row' }, el('button', { className: 'act', textContent: '1つ作る', disabled: !canCraft(id), onclick: () => { craft(id); about(id, back); } }))] : []),
-    el('p', { textContent: +id === LMD ? '書いた分と技のダメージの4分の1がたまります。報酬と作戦でも手に入ります。' : CARDS[id] ? `隊員の経験値 ${fmt(CARDS[id][2])}。使用量の報酬と作戦で手に入ります。` : id < 10000 && !jobsOf(id) ? '' : '5時間制限と週制限の報酬でも手に入ります。編成の人に足りないものが優先です。' }),
+    el('p', { textContent: +id === LMD ? '書いた分と技のダメージの4分の1がたまります。報酬と作戦でも手に入ります。' : p ? (p[5] ? '週制限を使い切るごとにランダムで1本もらえます。効果は掛け算で重ね掛けできます。' : '5時間制限を使い切るごとにランダムで1本もらえます。効果は足し算で重ね掛けできます。') : CARDS[id] ? `隊員の経験値 ${fmt(CARDS[id][2])}。使用量の報酬と作戦で手に入ります。` : id < 10000 && !jobsOf(id) ? '' : '5時間制限と週制限の報酬でも手に入ります。編成の人に足りないものが優先です。' }),
     el('div', { className: 'row' }, el('span'), el('button', { className: 'solid', textContent: '閉じる', onclick: close })),
   );
   if (!box.open) box.showModal();
@@ -52,13 +53,13 @@ function about(id, back) {
 }
 
 // ---------- 人事 ----------
-const TABS = { list: '隊員', depot: '倉庫', craft: '加工所' };
+const TABS = { list: '隊員', potion: 'ポーション', depot: '倉庫', craft: '加工所' };
 let tab = 'list', one = null, job = '', onShut = null; // one = 育てている人
 const stSort = { by: 'lv', desc: true };
 const gold = () => { $('stGold').textContent = `龍門幣 ${fmt(has(LMD))}`; };
-export async function openStaff(shut, op = null) { // shut = 閉じたとき、下の画面を書き直す
+export async function openStaff(shut, op = null, startTab = 'list') { // shut = 閉じたとき、下の画面を書き直す
   await fx.ready;
-  onShut = shut; one = op; tab = 'list';
+  onShut = shut; one = op; tab = op ? 'list' : startTab;
   if (!$('staff').open) $('staff').showModal();
   show();
 }
@@ -68,12 +69,36 @@ $('stBack').onclick = () => { if (one && tab === 'list' && !focused()) { one = n
 $('staff').addEventListener('cancel', e => { if (one && !focused()) { e.preventDefault(); one = null; show(); } });
 function show() {
   gold();
-  [...$('stTabs').children].forEach((b, i) => press(b, Object.keys(TABS)[i] === tab));
+  [...$('stTabs').children].forEach((b, i) => { if (press(b, Object.keys(TABS)[i] === tab).getAttribute('aria-pressed') === 'true') b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); });
   if (tab === 'list') return one ? raise() : list();
   const body = el('div', { className: 'scroll' }), lack = lacks(fx.members());
-  if (tab === 'depot') {
-    const all = [...Object.keys(CARDS), ...Object.keys(ITEMS)].sort((a, b) => info(b)[1] - info(a)[1] || a - b);
-    body.append(el('h3', { textContent: '持っている素材。押すと、手に入る場所が分かります' }), el('div', { className: 'tiles' }, ...all.map(id => tile(id, fmt(has(id)), { none: !has(id), tap: () => about(id, show) }))));
+  if (tab === 'potion') {
+    const now = Date.now(), act = activeElixirs(now), rem = ms => { const m = Math.ceil(ms / 60e3), h = Math.floor(m / 60); return h ? `${h}時間${m % 60}分` : `${m}分`; };
+    const use = id => {
+      if (!drink(id)) return;
+      done();
+      const y = body.scrollTop;
+      show();
+      $('stBody').querySelector('.scroll').scrollTop = y;
+    };
+    const row = (id, p) => el('div', { className: `box potion${p[5] ? ' gold' : ''}${has(id) ? '' : ' empty'}` },
+      tile(id, `×${fmt(has(id))}`, { none: !has(id) }),
+      el('div', {}, el('b', {}, p[0], el('mark', { textContent: p[5] ? '乗算・3時間' : '加算・30分' })), el('p', { textContent: potionText(id) })),
+      el('button', { className: `act${p[5] ? ' gold' : ''}`, textContent: '使う', disabled: !has(id), onclick: () => use(id) }));
+    const group = mul => Object.entries(POTIONS).filter(([, p]) => p[5] === mul).sort((a, b) => (has(b[0]) > 0) - (has(a[0]) > 0) || +a[0] - +b[0]);
+    body.append(
+      el('div', { className: `box${act.some(x => x.broken) ? ' gold' : ''}` },
+        el('h3', { textContent: act.length ? `発動中のポーション（${act.reduce((n, x) => n + x.n, 0)}本重ね掛け中）` : '発動中のポーションはありません' }),
+        ...(act.length ? [el('div', { className: 'activePots' }, ...act.map(e => el('p', {}, el('b', { textContent: `${e.label} ${formatElixir(e)}` }), el('small', { textContent: `${e.n > 1 ? `${e.n}本重ね　` : ''}残り ${rem(e.end - now)}` }))))]
+          : [el('p', { textContent: '5時間制限を使い切るごとに加算の霊薬（30分）、週制限を使い切るごとに乗算の聖薬（3時間）がランダムで1本もらえます。同じ効果は何度でも重ね掛けできます。' })])),
+      el('h3', { textContent: '週制限の聖薬（3時間・掛け算で重ね掛け）' }),
+      el('div', { className: 'potions' }, ...group(true).map(([id, p]) => row(id, p))),
+      el('h3', { textContent: '5時間制限の霊薬（30分・足し算で重ね掛け）' }),
+      el('div', { className: 'potions' }, ...group(false).map(([id, p]) => row(id, p))),
+    );
+  } else if (tab === 'depot') {
+    const all = [...Object.keys(POTIONS), ...Object.keys(CARDS), ...Object.keys(ITEMS)].sort((a, b) => info(b)[1] - info(a)[1] || a - b);
+    body.append(el('h3', { textContent: '持っている素材・ポーション。押すと、詳細や使い方が分かります' }), el('div', { className: 'tiles' }, ...all.map(id => tile(id, fmt(has(id)), { none: !has(id), tap: () => about(id, show) }))));
   } else {
     const all = Object.keys(RECIPES).sort((a, b) => canCraft(b) - canCraft(a) || !!lack[b] - !!lack[a] || info(a)[1] - info(b)[1]);
     body.append(el('h3', { textContent: '下の素材をまとめて、1つ上の素材を作ります' }), el('div', { className: 'recipes' }, ...all.map(id => el('div', { className: `box recipe${lack[id] ? ' gold' : ''}` },

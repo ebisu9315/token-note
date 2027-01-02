@@ -7,7 +7,7 @@
 import { OPERATORS } from './ops.js';
 import { STATS } from './stats.js';
 import { GEAR } from './gear.js';
-import { might, force, unlocked, pinned, skillStep } from './growth.js';
+import { might, force, unlocked, pinned, skillStep, elixir } from './growth.js';
 
 const ON = Infinity; // 原作の「退場まで効果継続」= コンボが続く間
 const RAPID = { pow: 1.45, spd: [0.25, 3] }, FORCE = { pow: 1.7, echo: [0.3, 20] }, STRIKE = { pow: 2.9, spd: [0.3, 1] }, CHARGE_IN = { pow: 0.6, dp: 6 }, MEND = { pow: 0.3, time: 10, heal: [0.9, 5] }; // 名前が同じスキルは効果も同じ
@@ -148,7 +148,7 @@ export const LAYERS = 20, GAIN = 0.04, FULL = 50 * 60; // 段の数、1段で強
 export const WAIT = 10, INK = 10; // 1回に数えるのは10秒まで。書いた量が1秒あたり10トークンに足りなければ、その分だけ少なく数える
 export const worth = (sec, wrote) => Math.max(0, Math.min(sec, WAIT, wrote / INK)); // 前の技からの秒数と書いた量 → 重ねに数える秒数。考えている時間や、点を打っただけの分は重ならない
 export const pile = (b, op, skill) => Math.floor((b.pile[`${op}${skill}`] ?? 0) * LAYERS + 1e-9);
-function heap(b, op, skill, sec, size) { const k = `${op}${skill}`; b.pile[k] = Math.min(1, (b.pile[k] ?? 0) + sec * size * Math.min(24, share(op, skill, 0)) / FULL); } // 得意技でなければ出ない技は、share が無限になる
+function heap(b, op, skill, sec, size, useElixir = true) { const k = `${op}${skill}`; b.pile[k] = Math.min(1, (b.pile[k] ?? 0) + sec * (useElixir ? elixir('pile').scale : 1) * size * Math.min(24, share(op, skill, 0)) / FULL); } // 得意技でなければ出ない技は、share が無限になる
 export function piled(b, op, skill) { // 重ねた分も入れた効果（威力の分は act で掛ける）
   const e = effect(op, skill), k = 1 + GAIN * pile(b, op, skill), out = { ...e };
   if (k === 1) return e;
@@ -179,7 +179,7 @@ export const TALENTS = {
 const pct = v => `${Math.round(v * 100)}%`, sign = v => (v < 0 ? '−' : '+') + Math.abs(v), turns = n => (n === ON ? 'コンボが続く間' : `次の${n}回`);
 const whose = w => (w ? `${WHO[w] ?? w}の` : '');
 // 印。カード、スキルの説明、書いている間のバーで、同じ字は同じ意味
-export const MARKS = { 攻: '味方の攻撃力', 脆: '敵が受けるダメージ', 速: '技の間隔の短さ', 続: '続けて出る', 止: '足止め（効果が減らない）', 追: '1画ごとの追加ダメージ', 爆: '爆発まで', 溜: '考えてためた技', 大: '大技ゲージ', 時: 'コンボの予備時間', 守: 'コンボの猶予', 重: 'スキルの重ね（出すほど強い）', 耐: '時間切れで1分踏みとどまる' };
+export const MARKS = { 攻: '味方の攻撃力', 脆: '敵が受けるダメージ', 速: '技の間隔の短さ', 続: '続けて出る', 止: '足止め（効果が減らない）', 追: '1画ごとの追加ダメージ', 爆: '爆発まで', 溜: '考えてためた技', 大: '大技ゲージ', 時: 'コンボの予備時間', 守: 'コンボの猶予', 重: 'スキルの重ね（出すほど強い）', 耐: '時間切れで1分踏みとどまる', 薬: 'ポーションの効果' };
 const MARK = { atk: '攻', vul: '脆', spd: '速', quick: '速', sp: '続', call: '続', copy: '続', again: '続', stop: '止', echo: '追', bomb: '爆', charge: '溜', dp: '大', time: '時', heal: '時', def: '守', guard: '耐' };
 export const describe = (e, brief) => explain(e, brief).map(x => x[1]).join(' / ');
 export function explain(e, brief) { // [印, 文] の並び。brief = ほかの隊員に効くところだけ
@@ -254,16 +254,18 @@ const talent = (key, op, team, b) => team.reduce((sum, from) => {
 const sum = (b, key, op, team) => b.buffs.reduce((n, x) => n + (x.key === key && fits(x.who, op, x.from, team) ? x.v : 0), 0);
 
 // 次に出る人と、それまでの間隔の倍率。見るだけで、何も変えない
-export function peek(b, team) {
+export function peek(b, team, useElixir = true) {
   const due = b.soon.find(s => s.in <= 0 && team.includes(s.op));
   let i = b.turn;
   if (!due) for (const skip = [...b.tired]; skip.includes(team[i % team.length]) && i < b.turn + team.length; i++) skip.splice(skip.indexOf(team[i % team.length]), 1);
   const op = due?.op ?? team[i % team.length];
-  return { op, due, i, pace: b.sp || due?.now ? CHAIN : Math.max(FASTEST, 1 - Math.min(HASTE, sum(b, 'spd', op, team)) - talent('quick', op, team, b) - might(op).quick) };
+  const base = b.sp || due?.now ? CHAIN : Math.max(FASTEST, 1 - Math.min(HASTE, sum(b, 'spd', op, team)) - talent('quick', op, team, b) - might(op).quick);
+  const spd = useElixir ? elixir('spd').scale : 1;
+  return { op, due, i, pace: spd > 1 ? Math.max(0.2, base / spd) : base };
 }
 // 次の人を出す
-export function take(b, team) {
-  const { op, due, i, pace } = peek(b, team);
+export function take(b, team, useElixir = true) {
+  const { op, due, i, pace } = peek(b, team, useElixir);
   if (due) b.soon.splice(b.soon.indexOf(due), 1);
   else {
     for (let k = b.turn; k < i; k++) b.tired.splice(b.tired.indexOf(team[k % team.length]), 1);
@@ -276,12 +278,12 @@ export function take(b, team) {
 }
 
 // 技が当たった。base = 効果のないときのダメージ、left = 5時間制限の残り（0〜1）、sec = 重ねに数える秒数。返すもの = 当たるごとのダメージと、大技ゲージに足す%
-export function act(b, op, skill, base, team, { left = 1, grand = false, sec = 0 } = {}) {
-  if (!grand) heap(b, op, skill, sec, team.length);
+export function act(b, op, skill, base, team, { left = 1, grand = false, sec = 0, useElixir = true } = {}) {
+  if (!grand) heap(b, op, skill, sec, team.length, useElixir);
   const e = piled(b, op, skill), raw = EFFECTS[op][skill - 1].pow ?? 1, key = `${op}${skill}`, used = b.uses[key] ?? 0, more = grand ? 0 : Math.min(e.charge ?? 0, b.charge), n = (e.n ?? 1) * (1 + more);
   b.charge -= more;
   const own = grand ? 1 : raw * (1 + more) * (1 + (e.grow ? e.grow[0] * Math.min(used, e.grow[1]) : 0) + (e.open && b.count < e.open[1] ? e.open[0] : 0) + (e.low && left <= e.low[0] ? e.low[1] : 0)); // 帯の大技はもともと大きいので、威力は掛けない
-  const { pow: power, dp: gift } = might(op), total = base * power * boost(op, skill) * (1 + GAIN * pile(b, op, skill)) * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
+  const { pow: power, dp: gift } = might(op), total = base * power * boost(op, skill) * (1 + GAIN * pile(b, op, skill)) * (useElixir ? elixir('atk').scale : 1) * Math.min(MOST, own * (1 + sum(b, 'atk', op, team) + talent('atk', op, team, b)) * (1 + sum(b, 'vul', op, team) + talent('vul', op, team, b)));
   const hits = Array(n).fill(total / n);
   b.uses[key] = used + 1; b.count++;
   for (const m of b.bombs) { m.sum += total * m.v; m.left--; }
@@ -314,16 +316,21 @@ export function act(b, op, skill, base, team, { left = 1, grand = false, sec = 0
   return { hits, dp };
 }
 // 1画書き終えた。書いた分に足すダメージを返す
-export function stroke(b, wrote) {
-  const more = b.echo.reduce((n, x) => n + x.v, 0) * wrote;
+export function stroke(b, wrote, useElixir = true) {
+  const skillEcho = b.echo.reduce((n, x) => n + x.v, 0);
+  const { add, mul } = useElixir ? elixir('echo') : { add: 0, mul: 1 };
+  const more = ((1 + skillEcho + add) * mul - 1) * wrote;
   for (const x of b.echo) x.left--;
   b.echo = b.echo.filter(x => x.left > 0);
   return more;
 }
 
 // コンボが切れるまでの長さ（秒）。書くと猶予は満タンに戻り、予備は使った分だけ減ったまま
-export const grace = (b, team = []) => Math.max(LEAST, GRACE + b.buffs.reduce((n, x) => n + (x.key === 'def' ? x.v : 0), 0) + talent('def', null, team, b) + force(team, 'grace'));
-export const life = (b, team) => grace(b, team) + b.pool + b.guard * GUARD;
+export const grace = (b, team = [], useElixir = true) => {
+  const { add, mul } = useElixir ? elixir('grace') : { add: 0, mul: 1 };
+  return Math.max(LEAST, (GRACE + b.buffs.reduce((n, x) => n + (x.key === 'def' ? x.v : 0), 0) + talent('def', null, team, b) + force(team, 'grace') + add) * mul);
+};
+export const life = (b, team, useElixir = true) => grace(b, team, useElixir) + b.pool + b.guard * GUARD;
 function spare(b, team, away) { // 書かずに away 秒たったときの、予備時間と踏みとどまる回数
   const over = Math.max(0, away - grace(b, team));
   return { pool: Math.max(0, b.pool - over), guard: over > b.pool ? Math.max(0, b.guard - Math.ceil((over - b.pool) / GUARD)) : b.guard };
@@ -355,10 +362,10 @@ export function forecast(team, base, fav = {}) {
   const PER = 250, SEC = 2.45, ROUNDS = 24, run = plain => {
     const b = fresh(), r = { sec: 0, dmg: 0, time: 0, dp: 0, def: 0 };
     for (let i = 0; i < ROUNDS * team.length; i++) {
-      const op = take(b, team), pace = plain ? 1 : b.pace, count = EFFECTS[op].length, skill = choose(b, op, fav[op]);
-      const at = b.pool = plain ? 0 : Math.min(b.pool, POOL / 2), e = effect(op, skill), hit = act(b, op, skill, base(skill === count ? 'wide' : 'small', PER), team);
-      r.sec += SEC * pace; r.def += grace(b, team) - GRACE; r.time += b.pool - at; r.dp += hit.dp;
-      r.dmg += plain ? base(skill === count ? 'wide' : 'small', PER) : hit.hits.reduce((a, x) => a + x, 0) + [1, 2, 3, 4].reduce((a) => a + stroke(b, PER * pace / 4), 0);
+      const op = take(b, team, false), pace = plain ? 1 : b.pace, count = EFFECTS[op].length, skill = choose(b, op, fav[op]);
+      const at = b.pool = plain ? 0 : Math.min(b.pool, POOL / 2), e = effect(op, skill), hit = act(b, op, skill, base(skill === count ? 'wide' : 'small', PER), team, { useElixir: false });
+      r.sec += SEC * pace; r.def += grace(b, team, false) - GRACE; r.time += b.pool - at; r.dp += hit.dp;
+      r.dmg += plain ? base(skill === count ? 'wide' : 'small', PER) : hit.hits.reduce((a, x) => a + x, 0) + [1, 2, 3, 4].reduce((a) => a + stroke(b, PER * pace / 4, false), 0);
       if (e.rest && plain) b.tired = [];
     }
     return r;

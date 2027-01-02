@@ -154,3 +154,49 @@ test('並び替え: レベル・レア度・出番・職業・名前の昇順降
   // 編成中は先頭に固定（重複があっても最初の位置を守る）
   assert.deepEqual(g.sortOps(sample, { by: 'lv', desc: true, pin: ['amiya', 'kroos', 'amiya'] }), ['amiya', 'kroos', 'chen', 'surtr']);
 });
+
+test('ポーション: 5時間制限は加算（30分）、週制限は乗算（3時間・壊れ）。ランダム抽選・重ね掛け・期限・各効果への反映', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} !== ${b}`);
+  fresh();
+  // 12種ずつそろっていて、ランダム抽選でそれぞれ出る
+  const five = new Set(), week = new Set();
+  for (let i = 0; i < 12; i++) {
+    const a = g.brew('five', 1, () => i / 12)[0][0], b = g.brew('week', 1, () => i / 12)[0][0];
+    assert.equal(g.POTIONS[a][5], false); assert.equal(g.POTIONS[a][4], 30);
+    assert.equal(g.POTIONS[b][5], true); assert.equal(g.POTIONS[b][4], 180);
+    five.add(a); week.add(b);
+  }
+  assert.deepEqual([five.size, week.size], [12, 12]);
+  // 5時間ポーションは足し算、週ポーションは掛け算、併用は (1 + 加算) × 乗算
+  fresh({ items: { 5001: 3, 5101: 2 } });
+  const T = 100000;
+  assert.ok(g.drink(5001, T) && g.drink(5001, T + 5 * 60e3));
+  assert.equal(g.has(5001), 1);
+  near(g.elixir('atk', T + 10 * 60e3).add, 0.6); near(g.elixir('atk', T + 10 * 60e3).scale, 1.6);
+  // 週の聖薬を2本重ねると 2.5 × 2.5 = 6.25倍、加算+60%と合わせて 1.6 × 6.25 = 10倍
+  assert.ok(g.drink(5101, T) && g.drink(5101, T));
+  near(g.elixir('atk', T + 10 * 60e3).mul, 6.25); near(g.elixir('atk', T + 10 * 60e3).scale, 10);
+  // 1本目の霊薬が30分で切れたら +30% × 6.25 = 8.125倍。3時間後に聖薬も切れたら 1倍に戻る
+  near(g.elixir('atk', T + 31 * 60e3).scale, 8.125);
+  near(g.elixir('atk', T + 181 * 60e3).scale, 1);
+  assert.ok(!g.drink(5101, T)); // 0本なら飲めない
+  // 龍門幣・弱点・制限時間・作戦報酬への反映と、戦闘中の制限時間延長
+  fresh({ lmd: 0, items: { 5008: 2, 5108: 1, 5011: 1, 5111: 1, 5012: 1, 5112: 1, 5010: 1, 5110: 1 } });
+  g.drink(5008, T); g.drink(5008, T); g.drink(5108, T); // (1 + 1.0) * 3 = 6倍
+  g.earn(400, T); near(g.depot.lmd, 600);
+  g.drink(5011, T); g.drink(5111, T); // (1.3 + 0.35) * 2.5 = 4.125倍
+  near(g.edge(g.RAIDS['1-8'], false, T), 4.125);
+  const baseLim = g.limit(g.RAIDS['1-8'], ['chen'], T);
+  g.start('1-8', ['chen'], T);
+  const end0 = g.depot.op.end;
+  g.drink(5012, T); assert.ok(g.depot.op.end > end0); // 戦闘中にも制限時間が延びる
+  const end1 = g.depot.op.end;
+  g.drink(5112, T); near(g.depot.op.end - T, (end1 - T) * 3);
+  assert.ok(g.limit(g.RAIDS['1-8'], ['chen'], T) > baseLim * 3);
+  g.drink(5010, T); g.drink(5110, T); // loot: 1.3 * 2.5 = 3.25倍
+  while (g.hurt(1e5) !== 'win');
+  const won = g.win(['chen'], T + 1000, () => 0);
+  assert.ok(won.got[0][1] >= 6); // 通常2個 → 2 * 3.25 = 6個以上
+  // 保存データの往復
+  const s = JSON.stringify(g.depot); fresh(JSON.parse(s)); assert.equal(JSON.stringify(g.depot), s);
+});

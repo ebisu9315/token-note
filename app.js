@@ -600,6 +600,8 @@ function charge(units) {
   const c = consume(() => spend(usage, cur.pen, units, cur.pts.at(-1), Date.now(), cur.w, c => { cur.full += c; return Math.max(0, cur.full * (cur.half ? 0.5 : 1) - cur.tokens); }));
   cur.tokens += c;
   run.wrote += c;
+  const dpBoost = grow.elixir('dp').scale - 1;
+  if (dpBoost > 0 && c > 0) { const was = meter(); usage.dp += c * dpBoost; gauge(was); }
 }
 // 技が当たった。書いた分とは別に、トークンを減らす
 function strike(kind, k) {
@@ -611,7 +613,7 @@ function strike(kind, k) {
   const n = k ? layers(board, k.op, k.skill) : 0;
   if (k) fx.tell(k, [n && `重ね${n === LAYERS ? '最大' : n}（+${Math.round(n * GAIN * 100)}%）`, describe(piled(board, k.op, k.skill), true)].filter(Boolean).join('　'));
   const was = meter();
-  usage.dp += dp / 100 * fx.CHARGE * usage.rate;
+  usage.dp += dp * grow.elixir('dp').scale / 100 * fx.CHARGE * usage.rate;
   gauge(was);
 }
 function land(n, kind, i, k) { // 連撃の1発ぶん
@@ -633,8 +635,16 @@ function consume(use, edge = 1) { // edge = ボスの弱点を突いた倍率
   attack(c * edge);
   for (const [k, name] of [['five', '5時間'], ['week', '週']]) {
     const { got, out } = grow.ladder(k, usage[k].used, usage.max[k], usage[k].got ?? 0, fx.members());
-    if (out.length) { usage[k].got = got; whenIdle(() => loot(`${name}制限 ${Math.round(got / grow.LADDER[k].length * 100)}% の報酬`, out.flat())); }
-    if (before[k] < 100 && after[k] >= 100) waiting.unshift(() => (showFx('limit', name, k) ? 2600 : (toast(`${name}制限に達しました。ここからは追加使用量です`), 1500))); // 報酬より先に
+    const full = Math.floor(usage[k].used / usage.max[k]), had = usage[k].brew ?? Math.floor(before[k] / 100);
+    const pots = full > had ? grow.brew(k, full - had) : [];
+    if (pots.length) usage[k].brew = full;
+    if (out.length || pots.length) {
+      usage[k].got = got;
+      const items = [...out.flat(), ...pots];
+      const title = pots.length ? `${name}制限達成！${k === 'week' ? '聖薬' : 'ポーション'}を獲得` : `${name}制限 ${Math.round(got / grow.LADDER[k].length * 100)}% の報酬`;
+      whenIdle(() => loot(title, items));
+    }
+    if (before[k] < 100 && after[k] >= 100) waiting.unshift(() => (showFx('limit', name, k) ? 2600 : (toast(`${name}制限に達しました。このまま書き続けられます（${k === 'week' ? '聖薬' : 'ポーション'}を獲得）`), 1500))); // 報酬より先に
     else if (before[k] < 90 && after[k] >= 90) whenIdle(() => { toast(`${name}制限の90%を使いました`); return 1500; });
   }
   return c;
@@ -711,7 +721,12 @@ function finish(discard = false) {
   const gone = discard || c.whole ? new Set() : scribbled(c.raw, page.strokes.filter(k => k.pen !== 'photo' && k.pen !== 'tape'));
   if (!discard) {
     const due = c.full * (gone.size ? 0.5 : 1) - c.tokens;
-    if (due > 0) { consume(() => drain(usage, c.pen, due, Date.now())); c.tokens += due; run.wrote += due; }
+    if (due > 0) {
+      consume(() => drain(usage, c.pen, due, Date.now()));
+      c.tokens += due; run.wrote += due;
+      const dpBoost = grow.elixir('dp').scale - 1;
+      if (dpBoost > 0) { const was = meter(); usage.dp += due * dpBoost; gauge(was); }
+    }
     const more = stroke(board, c.tokens);
     if (more) consume(() => drain(usage, 'skill', more, Date.now()));
     fx.lift(); combo.beat(run.tokens);
@@ -1239,7 +1254,15 @@ try { // 別のアプリを見ている間に iPad がこのアプリを閉じ�
 } catch { reset(); }
 let shown = usage.total, beatTimer = 0;
 const drawHud = () => fx.hud(run.start ? run : null, ready, pct().five, meter(), chips());
-const chips = () => status(board, fx.members(), run.start && !cur ? (Date.now() - run.last) / 1000 : 0);
+const POT_SHORT = { atk: '威力', boss: 'ボス', spd: '速度', echo: '追撃', dp: '大技', pile: '重ね', grace: '猶予', lmd: '龍門幣', exp: '経験値', loot: '報酬', weak: '弱点', hold: '時間' };
+const chips = () => {
+  const now = Date.now(), list = status(board, fx.members(), run.start && !cur ? (now - run.last) / 1000 : 0), actP = grow.activeElixirs(now);
+  if (actP.length) {
+    const maxEnd = Math.max(...actP.map(x => x.end)), val = actP.length === 1 ? `${POT_SHORT[actP[0].key] ?? ''}${grow.formatElixir(actP[0]).replace(/（.*）/, '')}` : `${actP.length}種発動`;
+    list.unshift(['薬', val, left(maxEnd - now)]);
+  }
+  return list;
+};
 const wrote = () => usage.total - (usage.byPen.skill || 0); // 大技のゲージは書いた分だけでためる。技のダメージで次の技がたまると、切れ目がなくなる
 const meter = () => (wrote() + usage.dp) / usage.rate; // ゲージ = 書いた分 + 先鋒などの効果
 
@@ -1280,11 +1303,11 @@ function enter() { // ボスが現れる
   if (!still.matches) foe.box.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
 }
 function attack(n) {
-  const o = grow.depot.op;
-  if (!o || Date.now() >= o.end) return;
-  const end = grow.hurt(n);
+  const o = grow.depot.op, now = Date.now();
+  if (!o || now >= o.end) return;
+  const end = grow.hurt(n * grow.elixir('boss', now).scale);
   if (end === 'phase') whenIdle(() => { toast(`${grow.RAIDS[o.id].boss} 第二形態`); return 1200; });
-  if (end === 'win') over(grow.win(fx.members(), Date.now()));
+  if (end === 'win') over(grow.win(fx.members(), now));
 }
 function over(won, quit) { // 倒した（won = 結果）、時間切れ、または撤退（quit）
   Object.assign(foe, { end: won ? 'win' : 'lose', gone: Date.now() });
@@ -1408,8 +1431,9 @@ function fillStats() {
     ...(page ? [['このページ', fmt(page.tokens)], ['このノート', fmt(book.tokens)]] : []), null,
     ...Object.entries(PENS).map(([k, p]) => [`${p.name} ×${p.mult}`, fmt(usage.byPen[k] || 0)]),
     ['技のダメージ', fmt(usage.byPen.skill || 0)], null,
-    ...[['five', '5時間'], ['week', '週']].map(([k, n]) => { const l = grow.LADDER[k], i = usage[k].got ?? 0; return [`次の素材（${n}）`, i < l.length ? `あと ${fmt(Math.max(0, usage.max[k] * (i + 1) / l.length - usage[k].used))} で ${grow.RANKS[l[i]]}` : 'すべて受け取り済み']; }),
-    ...(fx.current() === 'ops' && chips().length ? [null, ...chips().map(([k, v, n]) => [`${k}　${MARKS[k]}`, [v, n && `残り${n}${k === '追' ? '画' : '回'}`].filter(Boolean).join('　')])] : []), // 上のバーの印の意味
+    ...[['five', '5時間'], ['week', '週']].map(([k, n]) => { const l = grow.LADDER[k], i = usage[k].got ?? 0; return [`次の素材（${n}）`, i < l.length ? `あと ${fmt(Math.max(0, usage.max[k] * (i + 1) / l.length - usage[k].used))} で ${grow.RANKS[l[i]]}${i === l.length - 1 ? `＋${k === 'week' ? '聖薬' : '霊薬'}` : ''}` : `達成済み（+${fmt(usage.max[k])}ごとに${k === 'week' ? '聖薬' : '霊薬'}）`]; }),
+    ...(grow.activeElixirs().length ? [null, ...grow.activeElixirs().map(e => [`薬　${e.label}${e.n > 1 ? ` ×${e.n}` : ''}`, `${grow.formatElixir(e)}　残り${left(e.end - Date.now())}`])] : []),
+    ...(fx.current() === 'ops' && chips().some(x => x[0] !== '薬') ? [null, ...chips().filter(x => x[0] !== '薬').map(([k, v, n]) => [`${k}　${MARKS[k]}`, [v, n && `残り${n}${k === '追' ? '画' : '回'}`].filter(Boolean).join('　')])] : []), // 上のバーの印の意味
   ];
   $('stats').querySelector('dl').replaceChildren(...rows.flatMap(r => {
     if (!r) return [document.createElement('hr')];
@@ -1456,12 +1480,13 @@ function loot(title, list) {
 }
 $('fxTry').onclick = () => { $('stats').close(); showFx('skill') || toast(fx.current() === 'off' ? '演出は「なし」になっています' : '編成に隊員がいません'); drawHud(); };
 $('closeStats').onclick = () => $('stats').close();
+$('openPotions').onclick = () => { $('stats').close(); openStaff(shutUp, null, 'potion'); };
 for (const [id, k] of [['maxFive', 'five'], ['maxWeek', 'week']]) $(id).onchange = e => {
   const v = Math.floor(Number(e.target.value));
   if (v >= 1) { usage.max[k] = v; saveUsage(); paint(); } else e.target.value = usage.max[k];
 };
 $('resetWindows').onclick = () => {
-  for (const k in WINDOWS) usage[k] = { start: 0, used: 0, got: 0 };
+  for (const k in WINDOWS) usage[k] = { start: 0, used: 0, got: 0, brew: 0 };
   saveUsage(); paint();
   toast('5時間と週の制限をリセットしました');
 };
