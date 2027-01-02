@@ -25,7 +25,7 @@ const GLYPH = { // 素材の番号の上4桁ごと
 };
 const BOOK = 'M5 3h12l2 2v16H7a2 2 0 0 1-2-2zM5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h6', CHIP = { 3401: 'M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12 3 7', 3402: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', 3403: 'M12 2l8.700 5v10L12 22l-8.700-5V7zM8 9h8v6H8zM12 5v4M12 15v4' }, TAPE = 'M2 6h20v12H2zM10 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM18 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0zM8 14h8', COIN = 'M12 3a9 9 0 1 0 .01 0M9 7.500h3.500a4.500 4.500 0 0 1 0 9H9zM7 12h6';
 const glyph = id => (id === LMD ? COIN : CARDS[id] ? TAPE : CHIP[id] ?? (id > 3300 && id < 3400 ? BOOK : id < 10000 ? JOBS[jobsOf(id)] : GLYPH[Math.floor(id / 10)]));
-export const FOE = { book: BOOK, gold: COIN, mid: 'M12 4c2.600 3.500 4.500 6 4.500 9a4.500 4.500 0 0 1-9 0c0-3 1.900-5.500 4.500-9zM7 10C4.500 9 3.500 6.500 3.500 4M17 10c2.500-1 3.500-3.500 3.500-6M10 13.500l1 .8M14 13.500l-1 .8', soc: 'M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6zM9 12h6M12 9v6', boss: 'M4 19h16M4 16 3 6l5 4 4-6 4 6 5-4-1 10z', last: 'M2 13c4-6 16-6 20 0-4 6-16 6-20 0zM12 10a3 3 0 1 0 .01 0M12 7V2M6 8 4 4M18 8l2-4' };
+export const FOE = { book: BOOK, gold: COIN, exp: TAPE, mid: 'M12 4c2.600 3.500 4.500 6 4.500 9a4.500 4.500 0 0 1-9 0c0-3 1.900-5.500 4.500-9zM7 10C4.500 9 3.500 6.500 3.500 4M17 10c2.500-1 3.500-3.500 3.500-6M10 13.500l1 .8M14 13.500l-1 .8', soc: 'M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6zM9 12h6M12 9v6', boss: 'M4 19h16M4 16 3 6l5 4 4-6 4 6 5-4-1 10z', last: 'M2 13c4-6 16-6 20 0-4 6-16 6-20 0zM12 10a3 3 0 1 0 .01 0M12 7V2M6 8 4 4M18 8l2-4' };
 export const emblem = r => svg(FOE[r.kind]);
 // 素材1つ分。note = 下の数字、tap = 押したとき
 export function tile(id, note, { few, none, tap } = {}) {
@@ -183,7 +183,7 @@ function board() {
   const y = $('rdList').scrollTop;
   const note = list.some(r => r.drop.some(([id]) => lack[id])) ? [el('p', { textContent: '素材の下の「昇進に あと2」は、いまの編成の全員の育成に、まだ足りない数です。' })] : [];
   $('rdList').replaceChildren(...note, ...(list.length ? list.map(r => press(el('button', { onclick: () => { picked = r.id; board(); } },
-    el('b', { textContent: r.id }), el('span', {}, r.boss, el('small', { textContent: `${r.name}　HP ${fmt(r.hp * depot.hard)}${r.weak ? `　弱点 ${r.weak}` : ''}${depot.clears[r.id] ? `　撃破 ${depot.clears[r.id][0]}回` : ''}` })), el('span', {}, ...r.drop.map(([id, n]) => tile(id, lack[id] ? `${lack[id][1]}に\nあと${lack[id][0]}` : id === LMD ? fmt(n * bounty()) : '', { few: lack[id] })))), r.id === picked))
+    el('b', { textContent: r.id }), el('span', {}, r.boss, el('small', { textContent: `${r.name}　HP ${fmt(r.hp * depot.hard)}${r.weak ? `　弱点 ${r.weak}` : ''}${depot.clears[r.id] ? `　撃破 ${depot.clears[r.id][0]}回` : ''}` })), el('span', {}, ...r.drop.map(([id, n]) => tile(id, lack[id] ? `${lack[id][1]}に\nあと${lack[id][0]}` : id === LMD ? fmt(n * bounty()) : CARDS[id] ? count(n * bounty()) : '', { few: lack[id] })))), r.id === picked))
     : [el('p', { textContent: '編成の人の育成に足りない素材はありません。ほかの作戦は、上から選べます。' })]));
   $('rdList').scrollTop = y;
   const r = RAIDS[picked], team = fx.members(), hp = r.hp * depot.hard, sec = hp / speed() * 60, room = limit(r, team), clear = depot.clears[r.id], on = depot.op, best = drops(r);
@@ -198,7 +198,7 @@ function board() {
   parts.boss.append(el('div', {}, el('p', { textContent: `${r.id}　${r.name}　${KINDS[r.kind]}` }), el('h2', { textContent: r.boss }), el('p', { textContent: `HP ${fmt(hp)}${r.phases > 1 ? `（${r.phases}形態）` : ''}${r.weak ? `　弱点 ${r.weak}（ダメージ1.3倍）` : ''}` })));
   const fill = [parts.boss, parts.est,
     el('p', { textContent: `編成の防御力で、制限時間 +${pct(force(team, 'hold'))}。時間内に削りきれないと、ボスは去り、何ももらえません。` }),
-    el('div', {}, el('h3', { textContent: r.either ? '報酬（どちらか1つ。足りないほうが優先）' : '報酬' }), el('div', { className: 'tiles' }, ...best.map(([id, n]) => tile(id, id === LMD ? fmt(n) : count(n), { tap: () => about(id, board) })), tile(2004, 'ほか'))), ...(clear ? [el('p', { textContent: `撃破 ${clear[0]}回　最短 ${Math.floor(clear[1] / 60)}分${clear[1] % 60}秒` })] : [el('p', { textContent: depot.hard < 1 ? '体力を下げたときは、初回の報酬も撃破の記録も付きません' : '初回は、レア度の高い素材がもう1つ' })]),
+    el('div', {}, el('h3', { textContent: r.either ? '報酬（どちらか1つ。足りないほうが優先）' : '報酬' }), el('div', { className: 'tiles' }, ...best.map(([id, n]) => tile(id, id === LMD ? fmt(n) : count(n), { tap: () => about(id, board) })), ...(r.kind === 'exp' ? [] : [tile(2004, 'ほか')]))), ...(clear ? [el('p', { textContent: `撃破 ${clear[0]}回　最短 ${Math.floor(clear[1] / 60)}分${clear[1] % 60}秒` })] : [el('p', { textContent: depot.hard < 1 ? '体力を下げたときは、初回の報酬も撃破の記録も付きません' : '初回は、レア度の高い素材がもう1つ' })]),
     el('label', {}, 'ボスの体力', hard, el('b', { textContent: `×${depot.hard}` })), el('p', { className: depot.hard < 1 ? 'no' : depot.hard > 1 ? 'ok' : '', textContent: depot.hard === 1 ? '上げると、体力が増えた以上に報酬が増えます（4倍で8倍）。下げると、それ以上に減ります。' : `もらえるものは ×${(+bounty().toFixed(2)).toString()}。同じ時間で、ふつうの${(+(bounty() / depot.hard).toFixed(2)).toString()}倍${depot.hard > 1 ? 'もらえます' : 'しかもらえません'}` }),
     el('label', {}, again, '倒したら、続けて挑む'),
     on ? el('button', { className: 'act stop', textContent: `${RAIDS[on.id].boss} と戦っています。撤退する`, onclick: () => { if (confirm('撤退します。素材はもらえません。')) { on.end = 0; $('raids').close(); } } })
